@@ -192,6 +192,25 @@ export const workSessions = sqliteTable(
     endedAt: integer('ended_at'),
     /** Длительность в целых минутах, считается при завершении. */
     minutes: integer('minutes').notNull().default(0),
+    /**
+     * Момент постановки на паузу, null — сессия идёт или уже закрыта.
+     * Пауза не рвёт сессию на части: один отрезок работы остаётся одной
+     * записью, а накопленное время простоя лежит в pausedMs. Иначе история
+     * рабочего дня превратилась бы в россыпь огрызков по несколько минут.
+     */
+    pausedAt: integer('paused_at'),
+    /** Сколько миллисекунд суммарно простояло на паузе. */
+    pausedMs: integer('paused_ms').notNull().default(0),
+    /** Почему встали на паузу сами: бездействие или перерыв. */
+    autoPauseReason: text('auto_pause_reason', { enum: ['idle', 'break'] }),
+    /**
+     * Когда приложение последний раз отметилось, что сессия жива.
+     * Нужно для БП5: после аварийного завершения это единственная
+     * достоверная оценка того, до какого момента человек работал.
+     */
+    lastHeartbeatAt: integer('last_heartbeat_at'),
+    /** Стоимость задана руками, а не посчитана из времени и ставки. */
+    isAmountOverridden: integer('is_amount_overridden').notNull().default(0),
     isBillable: integer('is_billable').notNull().default(1),
     note: text('note').notNull().default(''),
     /** Снимок ставки, действовавшей в момент работы. */
@@ -272,3 +291,18 @@ export type NewTask = typeof tasks.$inferInsert;
 export type WorkSession = typeof workSessions.$inferSelect;
 export type Expense = typeof expenses.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
+export type Setting = typeof settings.$inferSelect;
+
+/**
+ * Настройки приложения — простое хранилище «ключ-значение».
+ *
+ * Таблица вместо файла: настройки переезжают вместе с базой при переносе
+ * данных между устройствами (БТ5), и их не приходится синхронизировать
+ * отдельно. Значения хранятся строками, типизированные обёртки живут в
+ * electron/services/settings.ts.
+ */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at').notNull()
+});

@@ -6,6 +6,14 @@
  * обычным Node из node_modules, и ошибки упаковки (модуль внутри asar,
  * бинарник не под ту платформу) не проявляются.
  *
+ * **Фаза 4 — отрисовка.** Окно поднимается по-настоящему: сборка и проверка
+ * типов не запускают ни строчки интерфейса, а упавший экран собирается без
+ * замечаний.
+ *
+ * **Фаза 3 — сценарий Definition of Done для M2.** Таймер запускается в одном
+ * процессе и остаётся незакрытым, второй процесс обязан его найти и закрыть,
+ * не оплатив время простоя.
+ *
  * **Фаза 2 — сценарий Definition of Done для M1.** Приложение запускается
  * дважды: сначала создаёт клиента, проект и задачу, затем в новом процессе
  * читает их обратно. Так проверяется сохранность данных на диске, а не
@@ -16,7 +24,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const root = resolve(import.meta.dirname, '..');
@@ -49,29 +57,45 @@ function fail(message) {
   process.exit(1);
 }
 
+/**
+ * Ищем сборку строго текущей версии.
+ *
+ * Папки прошлых версий в release/ остаются лежать, и если брать первую
+ * попавшуюся, проверка после смены версии молча прогонялась бы по старому
+ * приложению и говорила «всё хорошо». Поэтому версия берётся из package.json,
+ * а чужие папки не рассматриваются вовсе.
+ */
 function findExecutable() {
   if (!existsSync(releaseRoot)) {
     fail('Папки release/ нет. Сначала соберите приложение: npm run pack:dir');
   }
-
-  const versionDirs = readdirSync(releaseRoot)
-    .map((name) => join(releaseRoot, name))
-    .filter((path) => statSync(path).isDirectory());
 
   const candidates = EXECUTABLE_BY_PLATFORM[process.platform] ?? [];
   if (candidates.length === 0) {
     fail(`Платформа ${process.platform} не описана в скрипте проверки.`);
   }
 
-  for (const versionDir of versionDirs) {
-    for (const candidate of candidates) {
-      const executable = join(versionDir, candidate);
-      if (existsSync(executable)) return executable;
-    }
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const versionDir = join(releaseRoot, version);
+
+  if (!existsSync(versionDir)) {
+    const present = readdirSync(releaseRoot)
+      .map((name) => join(releaseRoot, name))
+      .filter((path) => statSync(path).isDirectory())
+      .map((path) => basename(path));
+    fail(
+      `Сборки версии ${version} нет. В release/ лежат: ${present.join(', ') || '—'}.\n` +
+        '    Соберите текущую версию: npm run pack:dir'
+    );
+  }
+
+  for (const candidate of candidates) {
+    const executable = join(versionDir, candidate);
+    if (existsSync(executable)) return executable;
   }
 
   fail(
-    `Не нашёл собранный исполняемый файл. Искал ${candidates.join(', ')} внутри release/*/.\n` +
+    `Не нашёл исполняемый файл. Искал ${candidates.join(', ')} внутри release/${version}/.\n` +
       '    Соберите приложение: npm run pack:dir'
   );
 }
@@ -164,7 +188,8 @@ function runApp(executable, args, reportPath, label) {
 
 function printReport(report) {
   for (const [key, value] of Object.entries(report)) {
-    console.log(`    ${key.padEnd(20)} ${String(value)}`);
+    const shown = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+    console.log(`    ${key.padEnd(22)} ${shown}`);
   }
 }
 
@@ -216,6 +241,59 @@ if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 1) {
   fail('Фаза 2: после перезапуска данные не совпали с ожидаемыми.');
 }
 
+console.log('\n  Фаза 3: сценарий DoD для M2 — таймер переживает перезапуск');
+// Своя папка данных: фаза 2 оставила там клиента, а этой проверке нужен
+// ровно один свой, чтобы сверять названия в списке отрезков.
+const timerDataDir = mkdtempSync(join(tmpdir(), 'solostudio-timer-'));
+cleanup.push(timerDataDir);
+
+const startReportPath = join(tmpdir(), `solostudio-timer-start-${process.pid}.json`);
+const recoverReportPath = join(tmpdir(), `solostudio-timer-recover-${process.pid}.json`);
+
+console.log('    запуск 1 — запускаю таймер, проверяю БП3 и автопаузу, выхожу не остановив');
+const startedReport = runApp(
+  executable,
+  [`--user-data-dir=${timerDataDir}`, `--smoke-timer=${startReportPath}`, '--smoke-phase=start'],
+  startReportPath,
+  'фаза 3, старт'
+);
+printReport(startedReport);
+
+console.log('    запуск 2 — нахожу незакрытую сессию и закрываю её (БП5)');
+const recovered = runApp(
+  executable,
+  [`--user-data-dir=${timerDataDir}`, `--smoke-timer=${recoverReportPath}`, '--smoke-phase=recover'],
+  recoverReportPath,
+  'фаза 3, восстановление'
+);
+printReport(recovered);
+
+if (recovered.sessionId !== startedReport.sessionId) {
+  fail('Фаза 3: после перезапуска найдена не та сессия, что была запущена.');
+}
+if (recovered.minutes !== 85) {
+  fail(
+    `Фаза 3: в счёт попало ${recovered.minutes} мин вместо 85 — ` +
+      'время простоя не должно оплачиваться.'
+  );
+}
+
+console.log('\n  Фаза 4: окно отрисовывается без ошибок');
+const rendererDataDir = mkdtempSync(join(tmpdir(), 'solostudio-renderer-'));
+cleanup.push(rendererDataDir);
+const rendererReportPath = join(tmpdir(), `solostudio-renderer-${process.pid}.json`);
+
+const renderer = runApp(
+  executable,
+  [`--user-data-dir=${rendererDataDir}`, `--smoke-renderer=${rendererReportPath}`],
+  rendererReportPath,
+  'фаза 4'
+);
+printReport(renderer);
+
 for (const path of cleanup) rmSync(path, { force: true, recursive: true });
 
-console.log('\n  ✓ Нативный модуль работает, данные сохраняются и читаются после перезапуска\n');
+console.log(
+  '\n  \u2713 Нативный модуль работает, данные и запущенный таймер переживают перезапуск,\n' +
+    '    окно отрисовывается без ошибок\n'
+);

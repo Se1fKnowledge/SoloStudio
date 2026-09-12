@@ -1,10 +1,16 @@
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { sql } from 'drizzle-orm';
+import { openDatabase } from '.';
+import { workSessions } from './schema';
+import { eq, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
+import * as timer from '../services/timer';
+import { listOpenSessions, listSessions } from '../services/sessions';
+import { amountMinor } from '../../src/shared/money';
+import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 
 /**
  * Самопроверка нативного модуля — часть Definition of Done для M0.
@@ -118,6 +124,305 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
   } catch (error) {
     report.ok = false;
     report.error = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  }
+
+  writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
+  return report.ok === true;
+}
+
+/** Отрезок, которым закрывается восстановленная сессия: ровно полтора часа. */
+const RECOVERY_SPAN_MS = 90 * 60_000;
+/** Сколько «простоя» подставляется в фазе start. */
+const IDLE_MS = 5 * 60_000;
+
+/**
+ * Самопроверка таймера — автоматический прогон сценария из Definition of Done
+ * для M2: приложение закрывается с запущенным таймером, а после перезапуска
+ * незакрытая сессия находится и закрывается без потери времени (БП5).
+ *
+ * Почему в два запуска. Восстановление по самой своей природе проверяется
+ * только на новом процессе: фаза start оставляет сессию открытой и выходит —
+ * это и есть имитация аварийного завершения, — а второй запуск должен найти
+ * её в базе. Заодно проверяются инварианты, которые нельзя доверять
+ * интерфейсу: единственность активной сессии (БП3) и то, что время простоя
+ * в счёт не попадает (БТ2.6).
+ *
+ * Сам простой подделать нельзя: вместо него проверяется решение о паузе на
+ * подставленных значениях и последствия паузы в базе.
+ */
+export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'): boolean {
+  const report: Record<string, unknown> = {
+    ok: false,
+    phase,
+    startedAt: new Date().toISOString(),
+    packaged: app.isPackaged,
+    userDataPath: app.getPath('userData')
+  };
+
+  try {
+    if (phase === 'start') {
+      const client = catalog.createClient({ name: 'ИП Сидоров', contact: '', note: '' });
+      const project = catalog.createProject({
+        clientId: client.id,
+        name: 'Мобильное приложение',
+        note: '',
+        currency: 'RUB',
+        billingMode: 'hourly',
+        rate: '2500',
+        fixedFee: '',
+        budget: '',
+        startsOn: null,
+        endsOn: null
+      });
+      const task = catalog.createTask({
+        projectId: project.id,
+        title: 'Экран профиля',
+        description: '',
+        status: 'doing',
+        priority: 'normal',
+        isBillable: true,
+        estimateMinutes: null,
+        fixedPrice: '',
+        plannedFrom: null,
+        plannedTo: null
+      });
+
+      const started = timer.startTimer({ taskId: task.id, note: 'вёрстка', isBillable: true });
+      report.sessionId = started.id;
+      report.rateSnapshot = started.rateMinorPerHour;
+
+      // Сессию отодвигаем на два часа назад. Иначе проверить автопаузу нечем:
+      // pauseTimer намеренно не пускает момент паузы раньше начала сессии, а
+      // только что запущенный таймер идёт миллисекунды. Ждать два часа в
+      // самопроверке нельзя, поэтому начало правится прямо в базе — это
+      // единственное место, где проверка обходит службы.
+      const backdatedStart = started.startedAt - 2 * 60 * 60_000;
+      openDatabase()
+        .update(workSessions)
+        .set({ startedAt: backdatedStart })
+        .where(eq(workSessions.id, started.id))
+        .run();
+      report.backdatedStart = backdatedStart;
+
+      // БП3: вторая сессия поверх идущей не заводится.
+      let secondStartRejected = false;
+      try {
+        timer.startTimer({ taskId: task.id, note: 'вторая', isBillable: true });
+      } catch {
+        secondStartRejected = true;
+      }
+      report.secondStartRejected = secondStartRejected;
+      // БП3 проверяется по числу незакрытых сессий, а не по дате: начало
+      // только что было переписано.
+      const openCount = listOpenSessions().length;
+      report.openSessionsAfterSecondStart = openCount;
+
+      // Решение об автопаузе — на подставленных значениях простоя.
+      const running = { running: true, paused: false };
+      const idleDecisions = {
+        overThreshold: shouldAutoPauseOnIdle(10 * 60, 5, running),
+        underThreshold: shouldAutoPauseOnIdle(60, 5, running),
+        watchingDisabled: shouldAutoPauseOnIdle(10 * 60, 0, running),
+        alreadyPaused: shouldAutoPauseOnIdle(10 * 60, 5, { running: true, paused: true })
+      };
+      report.idleDecisions = idleDecisions;
+
+      // Автопауза по простою: момент паузы отодвигается назад на длительность
+      // бездействия, поэтому эти пять минут в счёт не попадут.
+      const paused = timer.pauseTimer('idle', Date.now() - IDLE_MS);
+      const shiftedBack = paused.pausedAt !== null && Date.now() - paused.pausedAt >= IDLE_MS;
+      report.pausedAtShiftedBack = shiftedBack;
+      report.autoPauseReason = paused.autoPauseReason;
+
+      const resumed = timer.resumeTimer();
+      report.pausedMs = resumed.pausedMs;
+      report.pausedAtCleared = resumed.pausedAt === null;
+
+      timer.heartbeat();
+      const alive = timer.getActiveSession();
+      const heartbeatWritten = alive !== null && alive.lastHeartbeatAt !== null;
+      report.heartbeatWritten = heartbeatWritten;
+
+      // Сессия остаётся открытой намеренно: следующий запуск должен её найти.
+      report.ok =
+        secondStartRejected &&
+        openCount === 1 &&
+        started.rateMinorPerHour === 250000 &&
+        shiftedBack &&
+        paused.autoPauseReason === 'idle' &&
+        resumed.pausedAt === null &&
+        resumed.pausedMs >= IDLE_MS &&
+        heartbeatWritten &&
+        idleDecisions.overThreshold &&
+        !idleDecisions.underThreshold &&
+        !idleDecisions.watchingDisabled &&
+        !idleDecisions.alreadyPaused;
+    } else {
+      // БП5: незакрытая сессия найдена при старте, решение за пользователем.
+      const found = timer.detectRecoveryOnStartup();
+      report.recoveryFound = found !== null;
+      report.recoveryPending = timer.isRecoveryPending();
+      if (found === null) throw new Error('После перезапуска незакрытая сессия не найдена');
+
+      report.sessionId = found.id;
+      report.pausedMsAfterRestart = found.pausedMs;
+      report.taskLinkSurvived = found.taskId !== null;
+
+      // Закрываем ровно полутора часами от начала: из них пять минут были
+      // простоем, значит в счёт должны попасть 85 минут, а не 90.
+      const endedAt = found.startedAt + RECOVERY_SPAN_MS;
+      const closed = timer.resolveRecovery('close', endedAt);
+      if (closed === null) throw new Error('Закрытие восстановленной сессии не вернуло запись');
+
+      const expectedMinutes = minutesFromMs(RECOVERY_SPAN_MS - found.pausedMs);
+      const expectedAmount = amountMinor(expectedMinutes, 250000);
+      const pendingAfter = timer.isRecoveryPending();
+      const stillOpen = timer.getActiveSession() !== null;
+
+      report.minutes = closed.minutes;
+      report.expectedMinutes = expectedMinutes;
+      report.amountMinor = closed.amountMinor;
+      report.expectedAmountMinor = expectedAmount;
+      report.recoveryPendingAfter = pendingAfter;
+      report.stillOpen = stillOpen;
+
+      const view = listSessions(found.startedAt - 1, found.startedAt + 1)[0];
+      report.clientName = view?.clientName ?? null;
+      report.projectName = view?.projectName ?? null;
+      report.taskTitle = view?.taskTitle ?? null;
+      report.state = view?.state ?? null;
+
+      report.ok =
+        found.pausedMs >= IDLE_MS &&
+        closed.minutes === expectedMinutes &&
+        expectedMinutes === 85 &&
+        closed.amountMinor === expectedAmount &&
+        closed.endedAt === endedAt &&
+        !pendingAfter &&
+        !stillOpen &&
+        view?.clientName === 'ИП Сидоров' &&
+        view?.projectName === 'Мобильное приложение' &&
+        view?.taskTitle === 'Экран профиля' &&
+        view?.state === 'draft';
+    }
+  } catch (error) {
+    report.ok = false;
+    report.error = error instanceof Error ? error.name + ': ' + error.message : String(error);
+  }
+
+  writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
+  return report.ok === true;
+}
+
+/**
+ * Самопроверка отрисовки.
+ *
+ * Сборка и проверка типов не запускают ни одной строчки интерфейса: экран,
+ * падающий на первом же обращении к несуществующему полю, собирается без
+ * единого замечания. Поэтому окно поднимается по-настоящему, в него грузится
+ * тот же файл, что и в рабочем режиме, и проверяется, что React отрисовал
+ * содержимое, а в консоли нет ошибок.
+ *
+ * Окно невидимое: проверка должна работать и в CI, где её запускают под xvfb.
+ */
+export async function runRendererSmokeTest(reportPath: string): Promise<boolean> {
+  const report: Record<string, unknown> = {
+    ok: false,
+    startedAt: new Date().toISOString(),
+    packaged: app.isPackaged
+  };
+
+  const consoleErrors: string[] = [];
+  let window: BrowserWindow | null = null;
+
+  try {
+    window = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      show: false,
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    });
+
+    // level 3 — error. Предупреждения не считаем поводом для отказа: их
+    // печатают и сторонние библиотеки, а ошибка в отрисовке — это отказ.
+    window.webContents.on('console-message', (event) => {
+      if (event.level === 'error') consoleErrors.push(event.message);
+    });
+    window.webContents.on('render-process-gone', (_event, details) => {
+      consoleErrors.push('процесс отрисовки упал: ' + details.reason);
+    });
+    window.webContents.on('preload-error', (_event, path, error) => {
+      consoleErrors.push('preload не загрузился (' + path + '): ' + error.message);
+    });
+
+    const loaded = new Promise<void>((resolve, reject) => {
+      window?.webContents.once('did-finish-load', () => resolve());
+      window?.webContents.once('did-fail-load', (_e, code, description) =>
+        reject(new Error('страница не загрузилась: ' + description + ' (' + code + ')'))
+      );
+      setTimeout(() => reject(new Error('страница не загрузилась за 30 секунд')), 30_000);
+    });
+
+    const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
+    if (devServerUrl !== undefined) {
+      await window.loadURL(devServerUrl);
+    } else {
+      await window.loadFile(join(__dirname, '../renderer/index.html'));
+    }
+    await loaded;
+
+    // React монтируется в микрозадаче после загрузки документа, а данные
+    // приходят из IPC ещё позже — даём экрану дойти до содержимого.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+
+    const probe = (await window.webContents.executeJavaScript(
+      `(() => {
+        const root = document.getElementById('root');
+        const text = document.body.innerText;
+        return {
+          bridge: typeof window.solostudio === 'object' && window.solostudio !== null,
+          mounted: root !== null && root.childElementCount > 0,
+          heading: text.includes('SoloStudio'),
+          tabs: ['Время', 'Клиенты и задачи', 'Настройки'].filter((t) => text.includes(t)),
+          counter: /\\d\\d:\\d\\d:\\d\\d/.test(text),
+          bridgeMissingScreen: text.includes('Мост preload не загрузился')
+        };
+      })()`
+    )) as {
+      bridge: boolean;
+      mounted: boolean;
+      heading: boolean;
+      tabs: string[];
+      counter: boolean;
+      bridgeMissingScreen: boolean;
+    };
+
+    report.bridge = probe.bridge;
+    report.mounted = probe.mounted;
+    report.heading = probe.heading;
+    report.tabs = probe.tabs;
+    report.counter = probe.counter;
+    report.bridgeMissingScreen = probe.bridgeMissingScreen;
+    report.consoleErrors = consoleErrors;
+
+    report.ok =
+      probe.bridge &&
+      probe.mounted &&
+      probe.heading &&
+      probe.tabs.length === 3 &&
+      probe.counter &&
+      !probe.bridgeMissingScreen &&
+      consoleErrors.length === 0;
+  } catch (error) {
+    report.ok = false;
+    report.consoleErrors = consoleErrors;
+    report.error = error instanceof Error ? error.name + ': ' + error.message : String(error);
+  } finally {
+    window?.destroy();
   }
 
   writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');

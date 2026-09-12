@@ -9,6 +9,7 @@ import type {
   ProjectInput,
   ProjectRow,
   TaskInput,
+  TaskPickerRow,
   TaskRow
 } from '../../src/shared/ipc-api';
 
@@ -237,4 +238,29 @@ export function countActiveTasks(projectId: string): number {
     .from(tasks)
     .where(and(eq(tasks.projectId, projectId), isNull(tasks.archivedAt)))
     .all().length;
+}
+
+/**
+ * Плоский список всех задач с названиями проекта и клиента.
+ *
+ * Нужен таймеру: выбирать задачу через три последовательных списка
+ * (клиент → проект → задача) при каждом запуске неудобно, а архивные
+ * задачи в выборе не нужны вовсе.
+ */
+export function listAllTasks(): TaskPickerRow[] {
+  const db = openDatabase();
+  return db
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      projectId: tasks.projectId,
+      projectName: projects.name,
+      clientName: clients.name
+    })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(isNull(tasks.archivedAt))
+    .orderBy(asc(clients.name), asc(projects.name), asc(tasks.title))
+    .all();
 }

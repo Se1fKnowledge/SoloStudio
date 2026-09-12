@@ -2,13 +2,22 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   IPC,
   type AppInfo,
+  type AppSettings,
   type ClientInput,
   type ClientRow,
   type ProjectInput,
   type ProjectRow,
+  type RecoveryAction,
+  type SessionInput,
+  type SessionRow,
+  type SessionView,
   type SoloStudioApi,
+  type StartTimerInput,
   type TaskInput,
-  type TaskRow
+  type TaskPickerRow,
+  type TaskRow,
+  type TimerEvent,
+  type TimerState
 } from '../src/shared/ipc-api';
 
 /**
@@ -50,7 +59,52 @@ const api: SoloStudioApi = {
     update: (id: string, input: TaskInput) =>
       ipcRenderer.invoke(IPC.tasksUpdate, id, input) as Promise<TaskRow>,
     setArchived: (id: string, archived: boolean) =>
-      ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>
+      ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
+    listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  timer: {
+    state: () => ipcRenderer.invoke(IPC.timerState) as Promise<TimerState>,
+    start: (input: StartTimerInput) =>
+      ipcRenderer.invoke(IPC.timerStart, input) as Promise<TimerState>,
+    pause: () => ipcRenderer.invoke(IPC.timerPause) as Promise<TimerState>,
+    resume: () => ipcRenderer.invoke(IPC.timerResume) as Promise<TimerState>,
+    stop: () => ipcRenderer.invoke(IPC.timerStop) as Promise<TimerState>,
+    discard: () => ipcRenderer.invoke(IPC.timerDiscard) as Promise<TimerState>,
+    resolveRecovery: (action: RecoveryAction, endedAt: number | null) =>
+      ipcRenderer.invoke(IPC.timerRecovery, action, endedAt) as Promise<TimerState>
+  },
+
+  sessions: {
+    list: (fromMs: number, toMs: number) =>
+      ipcRenderer.invoke(IPC.sessionsList, fromMs, toMs) as Promise<SessionView[]>,
+    createManual: (input: SessionInput) =>
+      ipcRenderer.invoke(IPC.sessionsCreate, input) as Promise<SessionRow>,
+    update: (id: string, input: SessionInput) =>
+      ipcRenderer.invoke(IPC.sessionsUpdate, id, input) as Promise<SessionRow>,
+    remove: (id: string) => ipcRenderer.invoke(IPC.sessionsRemove, id) as Promise<void>,
+    confirm: (ids: string[], confirmed: boolean) =>
+      ipcRenderer.invoke(IPC.sessionsConfirm, ids, confirmed) as Promise<number>
+  },
+
+  settings: {
+    get: () => ipcRenderer.invoke(IPC.settingsGet) as Promise<AppSettings>,
+    save: (patch: Partial<AppSettings>) =>
+      ipcRenderer.invoke(IPC.settingsSave, patch) as Promise<AppSettings>
+  },
+
+  /**
+   * Подписка на события главного процесса: смена состояния таймера, начало и
+   * конец перерыва, автопауза из-за простоя.
+   *
+   * Наружу отдаётся только функция отписки — сам объект слушателя ipcRenderer
+   * в интерфейс не попадает, иначе через него можно было бы добраться до
+   * произвольных каналов.
+   */
+  onTimerEvent: (listener: (event: TimerEvent) => void) => {
+    const wrapped = (_event: unknown, payload: TimerEvent): void => listener(payload);
+    ipcRenderer.on(IPC.timerEvent, wrapped);
+    return () => ipcRenderer.removeListener(IPC.timerEvent, wrapped);
   }
 };
 

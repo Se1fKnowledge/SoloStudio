@@ -125,6 +125,100 @@ export interface TaskInput {
   plannedTo: string | null;
 }
 
+/** Задача для выбора в таймере: плоский список с контекстом. */
+export interface TaskPickerRow {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+}
+
+// ─────────────────────────────────────────────── таймер и учтённое время
+
+export interface SessionRow {
+  id: string;
+  taskId: string | null;
+  projectId: string | null;
+  startedAt: number;
+  /** null — сессия ещё идёт. Такая может быть только одна (БП3). */
+  endedAt: number | null;
+  minutes: number;
+  pausedAt: number | null;
+  pausedMs: number;
+  autoPauseReason: 'idle' | 'break' | null;
+  lastHeartbeatAt: number | null;
+  isBillable: number;
+  note: string;
+  rateMinorPerHour: number | null;
+  rateSource: string | null;
+  amountMinor: number;
+  isAmountOverridden: number;
+  currency: string;
+  source: 'timer' | 'manual';
+  state: 'draft' | 'confirmed' | 'invoiced';
+  isEdited: number;
+  createdAt: number;
+}
+
+/** Отрезок вместе с названиями задачи, проекта и клиента — для списков. */
+export interface SessionView extends SessionRow {
+  taskTitle: string | null;
+  projectName: string | null;
+  clientName: string | null;
+}
+
+export interface StartTimerInput {
+  /** null допустим: БТ2.7 разрешает засекать время без указания задачи. */
+  taskId: string | null;
+  note: string;
+  isBillable: boolean;
+}
+
+/** Ручной ввод и правка отрезка (БТ2.7, БТ2.8). */
+export interface SessionInput {
+  taskId: string | null;
+  isBillable: boolean;
+  note: string;
+  /** Границы передаются миллисекундами: интерфейс знает часовой пояс. */
+  startedAt: number;
+  endedAt: number;
+  /** Пусто — посчитать из времени и ставки; иначе задать стоимость руками. */
+  amount: string;
+}
+
+export interface ResolvedRate {
+  rateMinorPerHour: number | null;
+  source: 'project' | 'default' | 'none';
+  currency: string;
+}
+
+export interface AppSettings {
+  idlePauseMinutes: number;
+  breakEveryMinutes: number;
+  breakDurationMinutes: number;
+  breakSound: boolean;
+  defaultRateMinorPerHour: number;
+  defaultCurrency: string;
+}
+
+export interface TimerState {
+  active: SessionView | null;
+  /** При запуске нашлась незакрытая сессия и ждёт решения пользователя (БП5). */
+  recoveryPending: boolean;
+  /** Идёт перерыв, осталось столько миллисекунд. */
+  breakEndsAt: number | null;
+}
+
+/** События, которые главный процесс присылает интерфейсу сам. */
+export type TimerEvent =
+  | { type: 'changed' }
+  | { type: 'break-start'; durationMinutes: number }
+  | { type: 'break-end' }
+  | { type: 'idle-pause'; idleMinutes: number };
+
+export type RecoveryAction = 'continue' | 'close' | 'discard';
+
 /** То, что доступно в интерфейсе как window.solostudio. */
 export interface SoloStudioApi {
   getAppInfo(): Promise<AppInfo>;
@@ -145,7 +239,31 @@ export interface SoloStudioApi {
     create(input: TaskInput): Promise<TaskRow>;
     update(id: string, input: TaskInput): Promise<TaskRow>;
     setArchived(id: string, archived: boolean): Promise<TaskRow>;
+    /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
+    listAll(): Promise<TaskPickerRow[]>;
   };
+  timer: {
+    state(): Promise<TimerState>;
+    start(input: StartTimerInput): Promise<TimerState>;
+    pause(): Promise<TimerState>;
+    resume(): Promise<TimerState>;
+    stop(): Promise<TimerState>;
+    discard(): Promise<TimerState>;
+    resolveRecovery(action: RecoveryAction, endedAt: number | null): Promise<TimerState>;
+  };
+  sessions: {
+    list(fromMs: number, toMs: number): Promise<SessionView[]>;
+    createManual(input: SessionInput): Promise<SessionRow>;
+    update(id: string, input: SessionInput): Promise<SessionRow>;
+    remove(id: string): Promise<void>;
+    confirm(ids: string[], confirmed: boolean): Promise<number>;
+  };
+  settings: {
+    get(): Promise<AppSettings>;
+    save(patch: Partial<AppSettings>): Promise<AppSettings>;
+  };
+  /** Подписка на события главного процесса. Возвращает функцию отписки. */
+  onTimerEvent(listener: (event: TimerEvent) => void): () => void;
 }
 
 /** Имена каналов IPC. Задаются здесь один раз, чтобы не расходились. */
@@ -165,5 +283,26 @@ export const IPC = {
   tasksList: 'tasks:list',
   tasksCreate: 'tasks:create',
   tasksUpdate: 'tasks:update',
-  tasksArchive: 'tasks:archive'
+  tasksArchive: 'tasks:archive',
+  tasksListAll: 'tasks:list-all',
+
+  timerState: 'timer:state',
+  timerStart: 'timer:start',
+  timerPause: 'timer:pause',
+  timerResume: 'timer:resume',
+  timerStop: 'timer:stop',
+  timerDiscard: 'timer:discard',
+  timerRecovery: 'timer:recovery',
+
+  sessionsList: 'sessions:list',
+  sessionsCreate: 'sessions:create',
+  sessionsUpdate: 'sessions:update',
+  sessionsRemove: 'sessions:remove',
+  sessionsConfirm: 'sessions:confirm',
+
+  settingsGet: 'settings:get',
+  settingsSave: 'settings:save',
+
+  /** Канал событий из главного процесса в интерфейс. */
+  timerEvent: 'timer:event'
 } as const;

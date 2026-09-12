@@ -2,16 +2,26 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
 import { CatalogPage } from './features/catalog/CatalogPage';
+import { TimerPage } from './features/timer/TimerPage';
+import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M1: модель данных и CRUD.
+ * Milestone M2: ядро таймера.
  *
- * На экране — каталог клиентов, проектов и задач. Таймер, канбан, календарь
- * и финансовый дашборд приходят на M2–M7; сейчас проверяется, что данные
- * доходят до SQLite и возвращаются оттуда после перезапуска приложения.
+ * Экраны: учёт времени, справочник клиентов и задач, настройки. Канбан-доска,
+ * диаграмма Ганта, финансовый дашборд и отчёты клиенту приходят на M4–M8.
  */
+type Tab = 'timer' | 'catalog' | 'settings';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'timer', label: 'Время' },
+  { id: 'catalog', label: 'Клиенты и задачи' },
+  { id: 'settings', label: 'Настройки' }
+];
+
 export function App(): ReactElement {
   const bridgeMissing = !hasBridge();
+  const [tab, setTab] = useState<Tab>('timer');
   const [info, setInfo] = useState<AppInfo | null>(null);
 
   useEffect(() => {
@@ -20,8 +30,7 @@ export function App(): ReactElement {
       .getAppInfo()
       .then(setInfo)
       .catch(() => {
-        // Сведения о среде — справочные: если они не пришли, каталог всё
-        // равно должен работать, поэтому ошибку здесь не показываем.
+        // Сведения о среде справочные: без них приложение работает.
       });
   }, [bridgeMissing]);
 
@@ -34,8 +43,8 @@ export function App(): ReactElement {
           обращаться к базе данных неоткуда.
         </p>
         <p className="text-sm text-ink-2">
-          Внутри Electron мост появляется сам. Если вы открыли эту страницу в обычном браузере,
-          так и должно быть: запускайте приложение командой <code>npm run dev</code>.
+          Внутри Electron мост появляется сам. Если вы открыли эту страницу в обычном браузере, так
+          и должно быть: запускайте приложение командой <code>npm run dev</code>.
         </p>
       </main>
     );
@@ -43,15 +52,31 @@ export function App(): ReactElement {
 
   return (
     <div className="flex h-full flex-col gap-4 p-6">
-      <header className="flex items-baseline gap-3">
+      <header className="flex flex-wrap items-center gap-4">
         <h1 className="text-xl font-semibold tracking-tight">SoloStudio</h1>
-        <span className="text-sm text-ink-3">клиенты, проекты и задачи</span>
+
+        <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`rounded px-3 py-1.5 text-sm ${
+                tab === item.id ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
         <span className="ml-auto text-xs text-ink-3">
-          {info === null ? '' : `версия ${info.appVersion} · база: ${info.databaseFile}`}
+          {info === null ? '' : `версия ${info.appVersion}`}
         </span>
       </header>
 
-      <CatalogPage />
+      {tab === 'timer' && <TimerPage />}
+      {tab === 'catalog' && <CatalogPage />}
+      {tab === 'settings' && <SettingsPanel />}
     </div>
   );
 }

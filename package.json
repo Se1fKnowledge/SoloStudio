@@ -1,7 +1,7 @@
 {
   "name": "solostudio",
   "productName": "SoloStudio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Локальное рабочее пространство фрилансера: время, задачи, деньги и отчётность клиенту",
   "author": "Малегин Д.А., Ульянов И.Г.",
@@ -26,7 +26,8 @@
     "pack:win": "npm run build && electron-builder --win --publish never",
     "pack:mac": "npm run build && electron-builder --mac --publish never",
     "pack:linux": "npm run build && electron-builder --linux --publish never",
-    "smoke:db": "node scripts/smoke-db.mjs"
+    "smoke:db": "node scripts/smoke-db.mjs",
+    "verify": "bash scripts/verify.sh"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

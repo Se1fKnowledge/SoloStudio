@@ -1,19 +1,42 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { IPC, type AppInfo } from '../src/shared/ipc-api';
-import type { ClientInput, ProjectInput, TaskInput } from '../src/shared/ipc-api';
+import type {
+  AppSettings,
+  ClientInput,
+  ProjectInput,
+  RecoveryAction,
+  SessionInput,
+  StartTimerInput,
+  TaskInput,
+  TimerState
+} from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
-import { runCatalogSmokeTest, runDbSmokeTest } from './db/smoke';
+import {
+  runCatalogSmokeTest,
+  runDbSmokeTest,
+  runRendererSmokeTest,
+  runTimerSmokeTest
+} from './db/smoke';
 import * as catalog from './services/catalog';
+import * as sessions from './services/sessions';
+import * as timer from './services/timer';
+import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from './services/scheduler';
+import { getSettings, saveSettings } from './services/settings';
 
 /**
  * Ключи запуска для самопроверок:
  *   --smoke-db=<файл>                   нативный модуль и доступ к SQLite
  *   --smoke-catalog=<файл> --smoke-phase=write|read
  *                                       сценарий DoD для M1 в два запуска
+ *   --smoke-timer=<файл> --smoke-phase=start|recover
+ *                                       сценарий DoD для M2 в два запуска
+ *   --smoke-renderer=<файл>             окно отрисовывается без ошибок
  */
 const SMOKE_DB_PREFIX = '--smoke-db=';
 const SMOKE_CATALOG_PREFIX = '--smoke-catalog=';
+const SMOKE_TIMER_PREFIX = '--smoke-timer=';
+const SMOKE_RENDERER_PREFIX = '--smoke-renderer=';
 const SMOKE_PHASE_PREFIX = '--smoke-phase=';
 
 function argValue(prefix: string): string | undefined {
@@ -22,7 +45,11 @@ function argValue(prefix: string): string | undefined {
 
 const smokeReportPath = argValue(SMOKE_DB_PREFIX);
 const catalogReportPath = argValue(SMOKE_CATALOG_PREFIX);
-const catalogPhase = argValue(SMOKE_PHASE_PREFIX) === 'read' ? 'read' : 'write';
+const timerReportPath = argValue(SMOKE_TIMER_PREFIX);
+const rendererReportPath = argValue(SMOKE_RENDERER_PREFIX);
+const smokePhase = argValue(SMOKE_PHASE_PREFIX);
+const catalogPhase = smokePhase === 'read' ? 'read' : 'write';
+const timerPhase = smokePhase === 'recover' ? 'recover' : 'start';
 
 function collectAppInfo(): AppInfo {
   return {
@@ -35,6 +62,21 @@ function collectAppInfo(): AppInfo {
     packaged: app.isPackaged,
     userDataPath: app.getPath('userData'),
     databaseFile: databaseFile()
+  };
+}
+
+/**
+ * Состояние таймера для интерфейса.
+ *
+ * Собирается в одном месте и возвращается из каждой операции: интерфейс
+ * никогда не досчитывает состояние сам, иначе он мог бы разойтись с базой.
+ */
+function timerState(): TimerState {
+  const active = timer.getActiveSession();
+  return {
+    active: active === null ? null : (sessions.listOpenSessions()[0] ?? null),
+    recoveryPending: timer.isRecoveryPending(),
+    breakEndsAt: getBreakEndsAt()
   };
 }
 
@@ -120,6 +162,65 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.tasksArchive, (_event, id: string, archived: boolean) =>
     catalog.setTaskArchived(id, archived)
   );
+
+  ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
+
+  // ── таймер. Каждая операция возвращает полное состояние ──
+  ipcMain.handle(IPC.timerState, () => timerState());
+  ipcMain.handle(IPC.timerStart, (_event, input: StartTimerInput) => {
+    timer.startTimer(input);
+    // Счётчик до перерыва считается от начала работы, а не от запуска
+    // приложения, иначе первый перерыв пришёлся бы на случайный момент.
+    resetBreakCounter();
+    return timerState();
+  });
+  ipcMain.handle(IPC.timerPause, () => {
+    timer.pauseTimer('manual');
+    return timerState();
+  });
+  ipcMain.handle(IPC.timerResume, () => {
+    timer.resumeTimer();
+    return timerState();
+  });
+  ipcMain.handle(IPC.timerStop, () => {
+    timer.stopTimer();
+    resetBreakCounter();
+    return timerState();
+  });
+  ipcMain.handle(IPC.timerDiscard, () => {
+    timer.discardTimer();
+    resetBreakCounter();
+    return timerState();
+  });
+  ipcMain.handle(
+    IPC.timerRecovery,
+    (_event, action: RecoveryAction, endedAt: number | null) => {
+      timer.resolveRecovery(action, endedAt ?? undefined);
+      resetBreakCounter();
+      return timerState();
+    }
+  );
+
+  // ── учтённые отрезки ──
+  ipcMain.handle(IPC.sessionsList, (_event, fromMs: number, toMs: number) =>
+    sessions.listSessions(fromMs, toMs)
+  );
+  ipcMain.handle(IPC.sessionsCreate, (_event, input: SessionInput) =>
+    sessions.createManualSession(input)
+  );
+  ipcMain.handle(IPC.sessionsUpdate, (_event, id: string, input: SessionInput) =>
+    sessions.updateSession(id, input)
+  );
+  ipcMain.handle(IPC.sessionsRemove, (_event, id: string) => {
+    sessions.deleteSession(id);
+  });
+  ipcMain.handle(IPC.sessionsConfirm, (_event, ids: string[], confirmed: boolean) =>
+    sessions.confirmSessions(ids, confirmed)
+  );
+
+  // ── настройки ──
+  ipcMain.handle(IPC.settingsGet, () => getSettings());
+  ipcMain.handle(IPC.settingsSave, (_event, patch: Partial<AppSettings>) => saveSettings(patch));
 }
 
 function main(): void {
@@ -140,11 +241,14 @@ function main(): void {
   });
 
   // База закрывается явно: WAL-файл должен корректно слиться при выходе.
-  app.on('will-quit', () => closeDatabase());
+  app.on('will-quit', () => {
+    stopScheduler();
+    closeDatabase();
+  });
 
   registerIpcHandlers();
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     if (smokeReportPath !== undefined) {
       const ok = runDbSmokeTest(smokeReportPath);
       app.exit(ok ? 0 : 1);
@@ -157,9 +261,34 @@ function main(): void {
       return;
     }
 
+    if (timerReportPath !== undefined) {
+      const ok = runTimerSmokeTest(timerReportPath, timerPhase);
+      app.exit(ok ? 0 : 1);
+      return;
+    }
+
+    if (rendererReportPath !== undefined) {
+      // Экран обращается к базе через IPC сразу после появления, поэтому
+      // соединение открывается до окна — как и в рабочем режиме.
+      openDatabase();
+      const ok = await runRendererSmokeTest(rendererReportPath);
+      app.exit(ok ? 0 : 1);
+      return;
+    }
+
     // Базу открываем до окна: если миграции не применились, лучше узнать об
     // этом сразу и из главного процесса, а не из пустого списка в интерфейсе.
     openDatabase();
+
+    // БП5: незакрытая сессия после аварийного завершения не теряется.
+    // Решение по ней принимает пользователь, поэтому фоновый планировщик
+    // её пока не трогает — он проверяет этот признак на каждом шаге.
+    const open = timer.detectRecoveryOnStartup();
+    if (open !== null && !app.isPackaged) {
+      console.log(`[timer] найдена незакрытая сессия ${open.id}, ждём решения пользователя`);
+    }
+
+    startScheduler();
     createWindow();
   });
 }
@@ -168,7 +297,11 @@ function main(): void {
 // раздел 2 промпта прямо предупреждает, что так файл можно повредить.
 // В режиме самопроверки блокировка не нужна: он не открывает окон и не
 // трогает рабочую базу.
-const isSmokeRun = smokeReportPath !== undefined || catalogReportPath !== undefined;
+const isSmokeRun =
+  smokeReportPath !== undefined ||
+  catalogReportPath !== undefined ||
+  timerReportPath !== undefined ||
+  rendererReportPath !== undefined;
 if (!isSmokeRun && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
