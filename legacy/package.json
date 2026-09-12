@@ -1,0 +1,22 @@
+{
+  "name": "solostudio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Локальное рабочее пространство фрилансера: время, задачи, деньги, отчётность клиенту",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node tools/seed.js",
+    "test": "node test/run.js"
+  },
+  "os": [
+    "win32",
+    "linux",
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "license": "MIT"
+}

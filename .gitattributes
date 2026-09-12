@@ -1,0 +1,11 @@
+# Единые переводы строк, иначе кроссплатформенность ломается о мелочи:
+# .sh с CRLF на Linux выдаёт «bad interpreter: /bin/sh^M»,
+# а .cmd с LF местами сбоит в старых cmd.exe.
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh  text eol=lf
+
+# Данные пользователя — не текст репозитория
+*.json.bak binary

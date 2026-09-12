@@ -1,0 +1,22 @@
+# сборка
+node_modules/
+out/
+dist/
+release/
+*.tsbuildinfo
+
+# данные пользователя и резервные копии прежнего прототипа
+legacy/data/
+*.bak
+*.tmp
+*.broken-*
+*.before-import-*
+
+# окружение и редакторы
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
