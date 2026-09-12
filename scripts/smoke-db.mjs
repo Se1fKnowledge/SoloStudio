@@ -123,7 +123,14 @@ if (native.foreign.length > 0) {
   console.log(`  Лишние платформы в сборке: ${native.foreign.join(', ')}`);
 }
 
-const run = spawnSync(executable, [`--smoke-db=${reportPath}`], {
+// На Linux песочница Chromium часто не поднимается в средах вроде CI и
+// контейнеров: Electron падает с жалобой на SUID sandbox helper. Проверке это
+// безразлично — она не открывает окон и не рисует страниц, а только обращается
+// к SQLite, — поэтому песочницу для неё отключаем. Само приложение запускается
+// как обычно, с песочницей.
+const sandboxArgs = process.platform === 'linux' ? ['--no-sandbox'] : [];
+
+const run = spawnSync(executable, [`--smoke-db=${reportPath}`, ...sandboxArgs], {
   timeout: 120_000,
   encoding: 'utf8',
   windowsHide: true

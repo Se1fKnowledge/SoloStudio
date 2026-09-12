@@ -41,11 +41,35 @@ jobs:
       # в свой собственный кеш. Лишних 100 МБ на каждое задание не тратим.
       - run: npm ci
 
-      - name: Зависимости Electron для Linux
+      # Electron — это Chromium, ему нужны системные библиотеки, которых на
+      # чистом раннере может не быть. В Ubuntu 24.04 часть из них переименована
+      # с суффиксом t64 (переход на 64-битный time_t), поэтому каждое имя
+      # пробуем в двух вариантах. Отсутствие отдельной библиотеки задание не
+      # валит: она может быть уже установлена под другим именем, а настоящей
+      # проверкой служит запуск собранного приложения ниже.
+      - name: Системные библиотеки для Electron (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libnss3 libgbm1
+          sudo apt-get install -y --no-install-recommends xvfb
+          install_lib() {
+            for name in "$1" "${1}t64"; do
+              if sudo apt-get install -y --no-install-recommends "$name" >/dev/null 2>&1; then
+                echo "  есть: $name"
+                return 0
+              fi
+            done
+            echo "  не найдено: $1 (и ${1}t64)"
+            return 1
+          }
+          missing=0
+          for lib in libnss3 libgbm1 libdrm2 libasound2 libatk1.0-0 \
+                     libatk-bridge2.0-0 libatspi2.0-0 libcups2 libgtk-3-0 \
+                     libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+                     libxrandr2 libpango-1.0-0 libcairo2; do
+            install_lib "$lib" || missing=$((missing + 1))
+          done
+          echo "Не удалось поставить библиотек: $missing"
 
       - name: Линтер
         run: npm run lint
