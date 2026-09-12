@@ -1,0 +1,81 @@
+name: Сборка
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Падение сборки на одной ОС не должно скрывать результат на остальных.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+            pack: pack:win
+          - os: macos-latest
+            label: macOS
+            pack: pack:mac
+          - os: ubuntu-latest
+            label: Linux
+            pack: pack:linux
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Скрипты установки пакетов отключены в .npmrc, поэтому ни Visual Studio,
+      # ни Xcode, ни node-gyp здесь не нужны — причины описаны в .npmrc.
+      #
+      # `npm run electron:install` намеренно не вызывается: бинарник Electron
+      # нужен только для `npm run dev`, а electron-builder качает дистрибутив
+      # в свой собственный кеш. Лишних 100 МБ на каждое задание не тратим.
+      - run: npm ci
+
+      - name: Зависимости Electron для Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libnss3 libgbm1
+
+      - name: Линтер
+        run: npm run lint
+
+      - name: Проверка типов
+        run: npm run typecheck
+
+      - name: Распакованная сборка
+        run: npm run pack:dir
+
+      # Главная проверка M0: нативный модуль должен работать именно
+      # в собранном приложении, а не только в режиме разработки.
+      - name: Самопроверка базы данных
+        if: runner.os != 'Linux'
+        run: npm run smoke:db
+
+      - name: Самопроверка базы данных (через виртуальный дисплей)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run smoke:db
+
+      - name: Установщики
+        run: npm run ${{ matrix.pack }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solostudio-${{ matrix.label }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            release/**/*.exe
+            release/**/*.dmg
+            release/**/*.AppImage
+            release/**/*.deb

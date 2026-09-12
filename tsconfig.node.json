@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "outDir": "./out/.tsbuild/node",
+
+    // strict: true — требование раздела 2 промпта. Компилятор должен ловить
+    // ошибки вместо человека, который не читает код построчно.
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true
+  },
+  // Алиасов здесь намеренно нет: главный процесс и preload импортируют
+  // общие типы относительным путём, иначе пришлось бы дублировать алиасы
+  // ещё и в resolve.alias для main/preload в electron.vite.config.ts.
+  "include": ["electron/**/*.ts", "src/shared/**/*.ts", "electron.vite.config.ts"]
+}

@@ -1,0 +1,12 @@
+node_modules/
+out/
+release/
+dist/
+package-lock.json
+
+# прежний прототип держим как есть, без переформатирования
+legacy/
+
+# документы лабораторной работы
+docs/
+*.md

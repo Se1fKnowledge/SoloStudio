@@ -1,0 +1,85 @@
+appId: ru.solostudio.desktop
+productName: SoloStudio
+copyright: SoloStudio, MIT License
+
+directories:
+  buildResources: build
+  output: release/${version}
+
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+  - '!**/{.eslintrc,.prettierrc,tsconfig*.json}'
+  # Исходники и заготовки для сборки better-sqlite3 в готовом приложении
+  # не нужны: рантайму хватает lib/ и одного бинарника из prebuilds/.
+  - '!**/node_modules/better-sqlite3/deps/**'
+  - '!**/node_modules/better-sqlite3/src/**'
+  - '!**/node_modules/better-sqlite3/build/**'
+  - '!**/node_modules/better-sqlite3/binding.gyp'
+
+# Нативный модуль нельзя держать внутри asar-архива: Node не умеет
+# загружать .node из архива, приложение упадёт при первом обращении к БД.
+asarUnpack:
+  - '**/node_modules/better-sqlite3/**'
+
+# Пересборка нативных модулей отключена намеренно.
+# better-sqlite3 13 привозит готовые бинарники на Node-API (папка prebuilds/),
+# а Node-API ABI-стабилен и для Node, и для Electron — пересобирать нечего.
+# Если оставить пересборку включённой, node-gyp потребует Visual Studio на
+# Windows и Xcode на macOS, и сборка упадёт на любой машине без них, включая
+# раннеры CI. Проверка того, что бинарник действительно грузится в собранном
+# приложении, живёт в scripts/smoke-db.mjs и входит в DoD каждого milestone.
+npmRebuild: false
+
+# better-sqlite3 везёт бинарники сразу под все платформы (~16 МБ). В каждый
+# установщик должны попадать только свои, поэтому чужие отсекаются здесь.
+win:
+  files:
+    - '!**/node_modules/better-sqlite3/prebuilds/darwin-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linux-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+
+mac:
+  category: public.app-category.productivity
+  files:
+    - '!**/node_modules/better-sqlite3/prebuilds/win32-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linux-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  # Приложение не подписано (сертификат Apple платный, проект бесплатный).
+  # Подпись и нотаризацию не пытаемся имитировать — инструкция по обходу
+  # Gatekeeper лежит в README.
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  identity: null
+
+linux:
+  category: Office
+  synopsis: Локальное рабочее пространство фрилансера
+  # linuxmusl отсекаем осознанно: AppImage и deb рассчитаны на glibc.
+  # Если однажды понадобится сборка под Alpine, фильтр нужно вернуть.
+  files:
+    - '!**/node_modules/better-sqlite3/prebuilds/win32-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/darwin-*'
+    - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+
+publish: null

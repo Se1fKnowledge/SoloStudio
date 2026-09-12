@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+/* ═══════════════════════════════════════════════════════════════════
+   Токены оформления.
+
+   БП7 требует, чтобы пользователь мог менять внешний вид. Поэтому ни
+   один цвет не пишется в компонентах: значения живут здесь, в CSS-
+   переменных, и позже тему можно будет подменить отдельным файлом без
+   пересборки приложения. Компоненты обращаются только к семантическим
+   именам (surface, ink, accent), а не к конкретным цветам.
+   ═══════════════════════════════════════════════════════════════════ */
+
+:root {
+  --ss-bg: #f4f6f9;
+  --ss-surface: #ffffff;
+  --ss-surface-2: #eff1f6;
+  --ss-line: #e2e6ee;
+  --ss-ink: #0d1017;
+  --ss-ink-2: #59616f;
+  --ss-ink-3: #8b93a5;
+  --ss-accent: #4c5ce8;
+  --ss-accent-ink: #ffffff;
+  --ss-ok: #0d8f5b;
+  --ss-warn: #a86a0c;
+  --ss-danger: #cb3245;
+  --ss-radius: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ss-bg: #0a0c11;
+    --ss-surface: #14171f;
+    --ss-surface-2: #1b1f29;
+    --ss-line: #242a36;
+    --ss-ink: #e9ecf3;
+    --ss-ink-2: #99a2b5;
+    --ss-ink-3: #6d7688;
+    --ss-accent: #8b96ff;
+    --ss-accent-ink: #0b0d15;
+    --ss-ok: #3fc98a;
+    --ss-warn: #e0a53f;
+    --ss-danger: #f2707f;
+  }
+}
+
+/* «inline» — потому что значения ссылаются на другие переменные:
+   так Tailwind подставляет var(), а не вычисляет цвет на этапе сборки,
+   и подмена темы во время работы приложения продолжает действовать. */
+@theme inline {
+  --color-bg: var(--ss-bg);
+  --color-surface: var(--ss-surface);
+  --color-surface-2: var(--ss-surface-2);
+  --color-line: var(--ss-line);
+  --color-ink: var(--ss-ink);
+  --color-ink-2: var(--ss-ink-2);
+  --color-ink-3: var(--ss-ink-3);
+  --color-accent: var(--ss-accent);
+  --color-accent-ink: var(--ss-accent-ink);
+  --color-ok: var(--ss-ok);
+  --color-warn: var(--ss-warn);
+  --color-danger: var(--ss-danger);
+  --radius-app: var(--ss-radius);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ss-bg);
+  color: var(--ss-ink);
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Приложение не обращается в сеть (БП6), поэтому политика максимально узкая.
+      ws: и localhost нужны только серверу разработки для горячей перезагрузки;
+      в собранном приложении эти источники не используются.
+    -->
+    <!--
+      worker-src с blob: нужен потому, что сборщики упаковывают воркеры в
+      blob-URL. Без этой директивы браузер откатывается на script-src 'self'
+      и блокирует создание воркера с ошибкой в консоли. Blob-воркер может
+      создать только наш же код с этой страницы, так что политика остаётся
+      закрытой для чужого кода.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws: http://localhost:*"
+    />
+    <title>SoloStudio</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>
