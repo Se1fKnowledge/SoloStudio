@@ -1,5 +1,6 @@
 {
   "name": "solostudio",
+  "productName": "SoloStudio",
   "version": "0.1.0",
   "private": true,
   "description": "Локальное рабочее пространство фрилансера: время, задачи, деньги и отчётность клиенту",
@@ -7,7 +8,7 @@
   "license": "MIT",
   "main": "./out/main/index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "setup": "npm ci --no-audit --no-fund && npm run electron:install",
