@@ -7,8 +7,9 @@
 и самопроверка базы данных. Функциональности из БТ1–БТ5 ещё нет, она начинается с M1.
 Что сделано и что дальше — в [PROGRESS.md](PROGRESS.md).
 
-Требования и бизнес-правила: [SoloStudio.md](SoloStudio.md).
-Правила работы над проектом и стек: [SoloStudio_AI_Agent_Prompt.md](SoloStudio_AI_Agent_Prompt.md).
+Требования и бизнес-правила: [docs/spec/SoloStudio.md](docs/spec/SoloStudio.md).
+Правила работы над проектом и стек: [docs/spec/SoloStudio_AI_Agent_Prompt.md](docs/spec/SoloStudio_AI_Agent_Prompt.md).
+Все документы проекта с описанием каждого — [docs/spec/](docs/spec/README.md).
 
 ## Установка готовой сборки
 
@@ -117,8 +118,47 @@ src/                интерфейс на React
 scripts/            служебные скрипты (самопроверка БД)
 legacy/             прежний прототип на Node без зависимостей — справочник
                     поведения; legacy/test/run.js описывает инварианты БП1–БП6
-docs/               документы лабораторной работы
+docs/spec/          спецификация, правила работы и история концепции
+docs/               отчёт и материалы лабораторной работы
 ```
+
+## Работа в репозитории
+
+Основная ветка — `main`, в неё попадает только проверенный код. У каждого
+разработчика своя ветка, куда он коммитит по ходу работы:
+
+| Ветка | Разработчик |
+|---|---|
+| `main` | итоговое состояние, обновляется через pull request |
+| `SelfKnowledge` | Малегин Д. А. |
+| `Tsurara` | Ульянов И. Г. |
+
+Начало работы на своей машине:
+
+```bash
+git clone https://github.com/Se1fKnowledge/SoloStudio.git
+```
+
+```bash
+git switch SelfKnowledge
+```
+
+```bash
+npm run setup
+```
+
+Каждому нужно один раз представиться гиту, иначе коммиты уйдут под чужим именем:
+
+```bash
+git config --global user.name "Имя Фамилия"
+```
+
+Обычный цикл работы: `git add -A`, `git commit -m "что сделано"`, `git push`.
+Влить свою ветку в `main` — через pull request на GitHub: тогда перед слиянием
+отработает сборка на Windows, macOS и Linux.
+
+Версии проекта помечены тегами: `legacy` — состояние прежнего прототипа,
+`milestone-0` — каркас Electron со сборкой под три системы.
 
 ## Лицензия
 
