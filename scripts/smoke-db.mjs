@@ -1,17 +1,21 @@
 /**
- * Проверка того, что нативный модуль better-sqlite3 действительно работает
- * в СОБРАННОМ приложении, а не только в режиме разработки.
+ * Самопроверка собранного приложения. Две фазы.
  *
- * Зачем отдельный скрипт. В dev главный процесс запускается обычным Node из
- * node_modules, и ошибки упаковки (модуль внутри asar, несовпадение ABI,
- * отсутствующий бинарник под целевую платформу) не проявляются. Поэтому
- * скрипт находит собранный исполняемый файл, запускает его с ключом
- * --smoke-db=<файл>, ждёт завершения и разбирает отчёт.
+ * **Фаза 1 — нативный модуль.** better-sqlite3 должен работать именно в
+ * СОБРАННОМ приложении. В режиме разработки главный процесс запускается
+ * обычным Node из node_modules, и ошибки упаковки (модуль внутри asar,
+ * бинарник не под ту платформу) не проявляются.
+ *
+ * **Фаза 2 — сценарий Definition of Done для M1.** Приложение запускается
+ * дважды: сначала создаёт клиента, проект и задачу, затем в новом процессе
+ * читает их обратно. Так проверяется сохранность данных на диске, а не
+ * содержимое памяти. Рабочие данные пользователя не затрагиваются: оба
+ * запуска получают ключ --user-data-dir с временной папкой.
  *
  * Запуск: npm run pack:dir && npm run smoke:db
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -28,8 +32,20 @@ const EXECUTABLE_BY_PLATFORM = {
   linux: ['linux-unpacked/solostudio', 'linux-unpacked/SoloStudio']
 };
 
+/**
+ * На Linux песочница Chromium часто не поднимается в средах вроде CI и
+ * контейнеров: Electron падает с жалобой на SUID sandbox helper. Проверкам это
+ * безразлично — они не открывают окон и не рисуют страниц, а только обращаются
+ * к базе, — поэтому песочницу для них отключаем. Само приложение запускается
+ * как обычно, с песочницей.
+ */
+const sandboxArgs = process.platform === 'linux' ? ['--no-sandbox'] : [];
+
+const cleanup = [];
+
 function fail(message) {
   console.error(`\n  ✗ ${message}\n`);
+  for (const path of cleanup) rmSync(path, { force: true, recursive: true });
   process.exit(1);
 }
 
@@ -38,7 +54,6 @@ function findExecutable() {
     fail('Папки release/ нет. Сначала соберите приложение: npm run pack:dir');
   }
 
-  // release/<версия>/<платформенная папка>/…
   const versionDirs = readdirSync(releaseRoot)
     .map((name) => join(releaseRoot, name))
     .filter((path) => statSync(path).isDirectory());
@@ -65,10 +80,10 @@ function findExecutable() {
  * Структурная проверка: бинарник под текущую платформу обязан лежать внутри
  * собранного приложения, в app.asar.unpacked.
  *
- * Без этой проверки запуск приложения из дерева проекта может пройти успешно
- * по ложной причине: не найдя модуль в сборке, Node пойдёт вверх по папкам и
- * подхватит node_modules самого проекта. На машине пользователя такого
- * запасного пути нет, и приложение упадёт.
+ * Без неё запуск приложения из дерева проекта может пройти успешно по ложной
+ * причине: не найдя модуль в сборке, Node пойдёт вверх по папкам и подхватит
+ * node_modules самого проекта. На машине пользователя такого запасного пути
+ * нет, и приложение упадёт.
  */
 function assertNativeBinaryPackaged(executable) {
   const executableDir = resolve(executable, '..');
@@ -77,10 +92,7 @@ function assertNativeBinaryPackaged(executable) {
       ? resolve(executableDir, '../Resources')
       : join(executableDir, 'resources');
 
-  const prebuildsDir = join(
-    resourcesDir,
-    'app.asar.unpacked/node_modules/better-sqlite3/prebuilds'
-  );
+  const prebuildsDir = join(resourcesDir, 'app.asar.unpacked/node_modules/better-sqlite3/prebuilds');
 
   if (!existsSync(prebuildsDir)) {
     fail(
@@ -107,14 +119,58 @@ function assertNativeBinaryPackaged(executable) {
     );
   }
 
-  const foreign = present.filter((name) => !expected.includes(name));
-  return { found, foreign, prebuildsDir };
+  // Миграции читаются с диска при запуске и приходят через extraResources.
+  const migrationsDir = join(resourcesDir, 'migrations');
+  if (!existsSync(migrationsDir) || readdirSync(migrationsDir).length === 0) {
+    fail(
+      `В сборке нет миграций: ожидал файлы в ${migrationsDir}.\n` +
+        '    Проверьте extraResources в electron-builder.yml.'
+    );
+  }
+
+  return { found, foreign: present.filter((name) => !expected.includes(name)) };
 }
 
-const executable = findExecutable();
-const reportPath = join(tmpdir(), `solostudio-smoke-${process.pid}.json`);
-rmSync(reportPath, { force: true });
+/** Запустить собранное приложение и вернуть разобранный отчёт. */
+function runApp(executable, args, reportPath, label) {
+  cleanup.push(reportPath);
+  rmSync(reportPath, { force: true });
 
+  const run = spawnSync(executable, [...args, ...sandboxArgs], {
+    timeout: 120_000,
+    encoding: 'utf8',
+    windowsHide: true
+  });
+
+  if (run.error) fail(`${label}: не удалось запустить приложение — ${run.error.message}`);
+
+  if (!existsSync(reportPath)) {
+    fail(
+      `${label}: приложение завершилось с кодом ${run.status ?? 'неизвестно'}, но отчёт не создан.\n` +
+        `    stdout: ${(run.stdout ?? '').trim() || '—'}\n` +
+        `    stderr: ${(run.stderr ?? '').trim() || '—'}`
+    );
+  }
+
+  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  if (run.status !== 0 || report.ok !== true) {
+    fail(
+      `${label}: проверка не прошла (код выхода ${run.status ?? 'неизвестно'}).` +
+        (report.error ? `\n    Ошибка: ${report.error}` : `\n    Отчёт: ${JSON.stringify(report)}`)
+    );
+  }
+  return report;
+}
+
+function printReport(report) {
+  for (const [key, value] of Object.entries(report)) {
+    console.log(`    ${key.padEnd(20)} ${String(value)}`);
+  }
+}
+
+// ─────────────────────────────────────────────── поехали
+
+const executable = findExecutable();
 console.log(`\n  Проверяю: ${executable}`);
 
 const native = assertNativeBinaryPackaged(executable);
@@ -123,44 +179,43 @@ if (native.foreign.length > 0) {
   console.log(`  Лишние платформы в сборке: ${native.foreign.join(', ')}`);
 }
 
-// На Linux песочница Chromium часто не поднимается в средах вроде CI и
-// контейнеров: Electron падает с жалобой на SUID sandbox helper. Проверке это
-// безразлично — она не открывает окон и не рисует страниц, а только обращается
-// к SQLite, — поэтому песочницу для неё отключаем. Само приложение запускается
-// как обычно, с песочницей.
-const sandboxArgs = process.platform === 'linux' ? ['--no-sandbox'] : [];
+console.log('\n  Фаза 1: нативный модуль и доступ к SQLite');
+const dbReport = runApp(
+  executable,
+  [`--smoke-db=${join(tmpdir(), `solostudio-smoke-${process.pid}.json`)}`],
+  join(tmpdir(), `solostudio-smoke-${process.pid}.json`),
+  'фаза 1'
+);
+printReport(dbReport);
 
-const run = spawnSync(executable, [`--smoke-db=${reportPath}`, ...sandboxArgs], {
-  timeout: 120_000,
-  encoding: 'utf8',
-  windowsHide: true
-});
+console.log('\n  Фаза 2: сценарий DoD для M1 — данные переживают перезапуск');
+const userDataDir = mkdtempSync(join(tmpdir(), 'solostudio-userdata-'));
+cleanup.push(userDataDir);
 
-if (run.error) {
-  fail(`Не удалось запустить приложение: ${run.error.message}`);
+const writeReportPath = join(tmpdir(), `solostudio-catalog-write-${process.pid}.json`);
+const readReportPath = join(tmpdir(), `solostudio-catalog-read-${process.pid}.json`);
+
+console.log('    запуск 1 — создаю клиента, проект и задачу');
+const written = runApp(
+  executable,
+  [`--user-data-dir=${userDataDir}`, `--smoke-catalog=${writeReportPath}`, '--smoke-phase=write'],
+  writeReportPath,
+  'фаза 2, запись'
+);
+
+console.log('    запуск 2 — читаю их в новом процессе');
+const read = runApp(
+  executable,
+  [`--user-data-dir=${userDataDir}`, `--smoke-catalog=${readReportPath}`, '--smoke-phase=read'],
+  readReportPath,
+  'фаза 2, чтение'
+);
+printReport(read);
+
+if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 1) {
+  fail('Фаза 2: после перезапуска данные не совпали с ожидаемыми.');
 }
 
-if (!existsSync(reportPath)) {
-  fail(
-    `Приложение завершилось с кодом ${run.status ?? 'неизвестно'}, но отчёт не создан.\n` +
-      `    stdout: ${(run.stdout ?? '').trim() || '—'}\n` +
-      `    stderr: ${(run.stderr ?? '').trim() || '—'}`
-  );
-}
+for (const path of cleanup) rmSync(path, { force: true, recursive: true });
 
-const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-rmSync(reportPath, { force: true });
-
-console.log('');
-for (const [key, value] of Object.entries(report)) {
-  console.log(`  ${key.padEnd(18)} ${String(value)}`);
-}
-
-if (run.status !== 0 || report.ok !== true) {
-  fail(
-    `Самопроверка БД не прошла (код выхода ${run.status ?? 'неизвестно'}).` +
-      (report.error ? `\n    Ошибка: ${report.error}` : '')
-  );
-}
-
-console.log('\n  ✓ better-sqlite3 и Drizzle работают в собранном приложении\n');
+console.log('\n  ✓ Нативный модуль работает, данные сохраняются и читаются после перезапуска\n');

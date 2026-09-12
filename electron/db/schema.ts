@@ -1,0 +1,274 @@
+import { sqliteTable, text, integer, index, primaryKey } from 'drizzle-orm/sqlite-core';
+
+/**
+ * Модель данных SoloStudio.
+ *
+ * Соглашения, одинаковые для всех таблиц:
+ *
+ * - **Идентификаторы — текстовые.** Не автоинкремент: БТ5 требует переносить
+ *   данные между устройствами, а числовые счётчики при слиянии двух баз
+ *   столкнулись бы. Текстовый случайный ключ уникален сам по себе.
+ * - **Деньги — целые минимальные единицы валюты** (копейки, центы), поля с
+ *   суффиксом `Minor`. Чисел с плавающей точкой в денежных расчётах нет:
+ *   расхождение в копейку между дашбордом и счётом клиента разрушает доверие
+ *   к инструменту.
+ * - **Моменты времени — целое число миллисекунд** (поля `...At`). Даты без
+ *   времени — строка `YYYY-MM-DD` (поля `...On`, `plannedFrom`, `plannedTo`):
+ *   план на день не должен съезжать при смене часового пояса.
+ * - **Удаление — мягкое**, через `archivedAt`. БП4 запрещает терять данные без
+ *   явного согласия пользователя, а история интервалов вообще является
+ *   доказательной базой по прошлым расчётам.
+ */
+
+/** Заказчик. */
+export const clients = sqliteTable('clients', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  contact: text('contact').notNull().default(''),
+  note: text('note').notNull().default(''),
+  createdAt: integer('created_at').notNull(),
+  archivedAt: integer('archived_at')
+});
+
+/**
+ * Проект.
+ *
+ * Способ расчёта (БТ1.4) задаётся полем `billingMode`, и режимы не
+ * взаимоисключающие на уровне задач: в референсах Toggl «Fixed fee» стоит
+ * рядом со ставкой, а в описании предметной области у фрилансера бывают и
+ * почасовые работы, и фиксированные правки в одном заказе. Поэтому у проекта
+ * есть и ставка, и фиксированная сумма, а у отдельной задачи может быть своя
+ * фиксированная цена.
+ */
+export const projects = sqliteTable(
+  'projects',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id),
+    name: text('name').notNull(),
+    note: text('note').notNull().default(''),
+    /** Код валюты по ISO 4217: RUB, USD, EUR. Конвертация не выполняется. */
+    currency: text('currency').notNull().default('RUB'),
+    /** hourly — по времени, fixed — фиксированная сумма, mixed — и то и другое. */
+    billingMode: text('billing_mode', { enum: ['hourly', 'fixed', 'mixed'] })
+      .notNull()
+      .default('hourly'),
+    /** Действующая ставка за час. История изменений — в projectRates. */
+    rateMinorPerHour: integer('rate_minor_per_hour'),
+    /** Фиксированная сумма за проект целиком, если она оговорена. */
+    fixedFeeMinor: integer('fixed_fee_minor'),
+    /** Согласованный бюджет — для полосы «Budget progress» на дашборде. */
+    budgetMinor: integer('budget_minor'),
+    startsOn: text('starts_on'),
+    endsOn: text('ends_on'),
+    isFavourite: integer('is_favourite').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    archivedAt: integer('archived_at')
+  },
+  (table) => [index('projects_client_idx').on(table.clientId)]
+);
+
+/**
+ * История ставок проекта.
+ *
+ * Нужна для БТ1.7: пользователь меняет тариф и выбирает, пересчитать весь
+ * проект, произвольный период или только последующую работу. Сама операция
+ * пересчёта — это M6, здесь только место для хранения.
+ *
+ * Важно: рабочая сессия всё равно хранит СНИМОК ставки (см. workSessions),
+ * потому что БП1 требует, чтобы изменение тарифа не меняло стоимость уже
+ * завершённых сессий само по себе.
+ */
+export const projectRates = sqliteTable(
+  'project_rates',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    rateMinorPerHour: integer('rate_minor_per_hour').notNull(),
+    /** С какой даты действует ставка. */
+    effectiveFrom: text('effective_from').notNull(),
+    note: text('note').notNull().default(''),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [index('project_rates_project_idx').on(table.projectId)]
+);
+
+/** Задача. Поля взяты из референсов: приоритет, оценка, статус, даты плана. */
+export const tasks = sqliteTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    /** Колонка на канбан-доске (БТ1.12). */
+    status: text('status', { enum: ['todo', 'doing', 'review', 'done'] })
+      .notNull()
+      .default('todo'),
+    priority: text('priority', { enum: ['low', 'normal', 'high'] })
+      .notNull()
+      .default('normal'),
+    /** Оплачиваемая ли работа (БТ1.10). */
+    isBillable: integer('is_billable').notNull().default(1),
+    /** Оценка трудоёмкости в минутах — для сравнения с фактом. */
+    estimateMinutes: integer('estimate_minutes'),
+    /** Фиксированная цена за задачу: «правка стоит 5 000» независимо от времени. */
+    fixedPriceMinor: integer('fixed_price_minor'),
+    /**
+     * Даты на диаграмме Ганта. БТ1.13 подчёркивает, что этот таймлайн
+     * независим: он нужен для прикидки «что и в какой день делать» и не
+     * связан с фактическими рабочими сессиями.
+     */
+    plannedFrom: text('planned_from'),
+    plannedTo: text('planned_to'),
+    /** Порядок карточки внутри колонки доски. */
+    boardOrder: integer('board_order').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    archivedAt: integer('archived_at')
+  },
+  (table) => [
+    index('tasks_project_idx').on(table.projectId),
+    index('tasks_status_idx').on(table.status)
+  ]
+);
+
+/** Метка. Одна и та же метка может стоять и на проекте, и на задаче. */
+export const tags = sqliteTable('tags', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  colour: text('colour').notNull().default('#8b96ff'),
+  createdAt: integer('created_at').notNull()
+});
+
+export const taskTags = sqliteTable(
+  'task_tags',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => tags.id)
+  },
+  (table) => [primaryKey({ columns: [table.taskId, table.tagId] })]
+);
+
+export const projectTags = sqliteTable(
+  'project_tags',
+  {
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => tags.id)
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.tagId] })]
+);
+
+/**
+ * Рабочая сессия — отрезок учтённого времени.
+ *
+ * `taskId` и `projectId` оба необязательные: БТ2.7 разрешает залогировать
+ * время вообще без указания задачи и проекта, разобрав его потом.
+ *
+ * Ставка и стоимость хранятся снимком на момент завершения работы — это БП1.
+ * Пересчёт возможен только как отдельная осознанная операция (M6).
+ */
+export const workSessions = sqliteTable(
+  'work_sessions',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id').references(() => tasks.id),
+    projectId: text('project_id').references(() => projects.id),
+    startedAt: integer('started_at').notNull(),
+    /** null означает, что сессия ещё идёт. Активной может быть только одна (БП3). */
+    endedAt: integer('ended_at'),
+    /** Длительность в целых минутах, считается при завершении. */
+    minutes: integer('minutes').notNull().default(0),
+    isBillable: integer('is_billable').notNull().default(1),
+    note: text('note').notNull().default(''),
+    /** Снимок ставки, действовавшей в момент работы. */
+    rateMinorPerHour: integer('rate_minor_per_hour'),
+    /** Откуда взялась ставка: задача, проект, клиент или настройки. */
+    rateSource: text('rate_source'),
+    /** Рассчитанная стоимость — тоже снимок. */
+    amountMinor: integer('amount_minor').notNull().default(0),
+    currency: text('currency').notNull().default('RUB'),
+    /** timer — засечено таймером, manual — внесено руками (БП4 требует пометки). */
+    source: text('source', { enum: ['timer', 'manual'] })
+      .notNull()
+      .default('timer'),
+    /** Черновик → подтверждён → включён в отчёт клиенту. */
+    state: text('state', { enum: ['draft', 'confirmed', 'invoiced'] })
+      .notNull()
+      .default('draft'),
+    /** Правился ли отрезок задним числом. */
+    isEdited: integer('is_edited').notNull().default(0),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [
+    index('work_sessions_task_idx').on(table.taskId),
+    index('work_sessions_project_idx').on(table.projectId),
+    index('work_sessions_started_idx').on(table.startedAt)
+  ]
+);
+
+/** Расход по проекту: подписка на инструмент, покупка шрифта и подобное (БТ3.5). */
+export const expenses = sqliteTable(
+  'expenses',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    title: text('title').notNull(),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull().default('RUB'),
+    spentOn: text('spent_on').notNull(),
+    note: text('note').notNull().default(''),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [index('expenses_project_idx').on(table.projectId)]
+);
+
+/**
+ * Поступление денег от заказчика.
+ *
+ * Допущение (в спецификации сущности «платёж» нет): БТ3.2 требует показывать
+ * оплаченные и ожидающие оплаты суммы, а оплата по описанию предметной области
+ * приходит частями. Статусом на рабочих сессиях частичную оплату по сумме
+ * выразить нельзя, поэтому поступления — отдельные записи, а «ожидает оплаты»
+ * считается как заработанное минус полученное.
+ */
+export const payments = sqliteTable(
+  'payments',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text('currency').notNull().default('RUB'),
+    paidOn: text('paid_on').notNull(),
+    note: text('note').notNull().default(''),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [index('payments_project_idx').on(table.projectId)]
+);
+
+export type Client = typeof clients.$inferSelect;
+export type NewClient = typeof clients.$inferInsert;
+export type Project = typeof projects.$inferSelect;
+export type NewProject = typeof projects.$inferInsert;
+export type Task = typeof tasks.$inferSelect;
+export type NewTask = typeof tasks.$inferInsert;
+export type WorkSession = typeof workSessions.$inferSelect;
+export type Expense = typeof expenses.$inferSelect;
+export type Payment = typeof payments.$inferSelect;

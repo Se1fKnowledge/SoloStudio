@@ -1,0 +1,240 @@
+import { and, asc, eq, isNull } from 'drizzle-orm';
+import { openDatabase } from '../db';
+import { clients, projects, tasks } from '../db/schema';
+import { newId } from './ids';
+import { parseMinor } from '../../src/shared/money';
+import type {
+  ClientInput,
+  ClientRow,
+  ProjectInput,
+  ProjectRow,
+  TaskInput,
+  TaskRow
+} from '../../src/shared/ipc-api';
+
+/**
+ * Работа с каталогом: клиенты, проекты, задачи.
+ *
+ * Весь разбор пользовательского ввода живёт здесь, а не в интерфейсе: суммы
+ * приходят строками и превращаются в целые копейки одной функцией, а не
+ * рассыпаются по формам. БП8 требует, чтобы итоговые значения считала система.
+ *
+ * Удаления нет намеренно — только архивирование. БП4 запрещает терять данные
+ * без явного согласия пользователя; настоящее удаление с подтверждением и
+ * корзиной появится вместе с экраном настроек.
+ */
+
+function requireText(value: string, field: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error(`Не заполнено обязательное поле: ${field}`);
+  return trimmed;
+}
+
+/** Пустая строка даты означает «не указано», а не 1 января 1970 года. */
+function normaliseDate(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) throw new Error(`Неверная дата: ${trimmed}`);
+  return trimmed;
+}
+
+// ─────────────────────────────────────────────────────────── клиенты
+
+export function listClients(): ClientRow[] {
+  const db = openDatabase();
+  return db.select().from(clients).orderBy(asc(clients.name)).all();
+}
+
+function getClient(id: string): ClientRow {
+  const db = openDatabase();
+  const row = db.select().from(clients).where(eq(clients.id, id)).get();
+  if (!row) throw new Error('Клиент не найден');
+  return row;
+}
+
+export function createClient(input: ClientInput): ClientRow {
+  const db = openDatabase();
+  const row = {
+    id: newId('cli'),
+    name: requireText(input.name, 'название клиента'),
+    contact: input.contact.trim(),
+    note: input.note.trim(),
+    createdAt: Date.now(),
+    archivedAt: null
+  };
+  db.insert(clients).values(row).run();
+  return row;
+}
+
+export function updateClient(id: string, input: ClientInput): ClientRow {
+  const db = openDatabase();
+  db.update(clients)
+    .set({
+      name: requireText(input.name, 'название клиента'),
+      contact: input.contact.trim(),
+      note: input.note.trim()
+    })
+    .where(eq(clients.id, id))
+    .run();
+  return getClient(id);
+}
+
+export function setClientArchived(id: string, archived: boolean): ClientRow {
+  const db = openDatabase();
+  db.update(clients)
+    .set({ archivedAt: archived ? Date.now() : null })
+    .where(eq(clients.id, id))
+    .run();
+  return getClient(id);
+}
+
+// ─────────────────────────────────────────────────────────── проекты
+
+export function listProjects(clientId: string | null): ProjectRow[] {
+  const db = openDatabase();
+  const query = db.select().from(projects);
+  const rows =
+    clientId === null
+      ? query.orderBy(asc(projects.name)).all()
+      : query.where(eq(projects.clientId, clientId)).orderBy(asc(projects.name)).all();
+  return rows as ProjectRow[];
+}
+
+function getProject(id: string): ProjectRow {
+  const db = openDatabase();
+  const row = db.select().from(projects).where(eq(projects.id, id)).get();
+  if (!row) throw new Error('Проект не найден');
+  return row as ProjectRow;
+}
+
+/** Общая часть создания и изменения: разбор сумм и дат. */
+function projectFields(input: ProjectInput) {
+  const currencyCode = input.currency.trim() || 'RUB';
+  return {
+    name: requireText(input.name, 'название проекта'),
+    note: input.note.trim(),
+    currency: currencyCode,
+    billingMode: input.billingMode,
+    rateMinorPerHour: parseMinor(input.rate, currencyCode),
+    fixedFeeMinor: parseMinor(input.fixedFee, currencyCode),
+    budgetMinor: parseMinor(input.budget, currencyCode),
+    startsOn: normaliseDate(input.startsOn),
+    endsOn: normaliseDate(input.endsOn)
+  };
+}
+
+export function createProject(input: ProjectInput): ProjectRow {
+  const db = openDatabase();
+  // Проверяем клиента заранее, чтобы вместо нарушения внешнего ключа
+  // пользователь получил понятное сообщение.
+  getClient(input.clientId);
+
+  const row = {
+    id: newId('prj'),
+    clientId: input.clientId,
+    ...projectFields(input),
+    isFavourite: 0,
+    createdAt: Date.now(),
+    archivedAt: null
+  };
+  db.insert(projects).values(row).run();
+  return row as ProjectRow;
+}
+
+export function updateProject(id: string, input: ProjectInput): ProjectRow {
+  const db = openDatabase();
+  db.update(projects).set(projectFields(input)).where(eq(projects.id, id)).run();
+  return getProject(id);
+}
+
+export function setProjectArchived(id: string, archived: boolean): ProjectRow {
+  const db = openDatabase();
+  db.update(projects)
+    .set({ archivedAt: archived ? Date.now() : null })
+    .where(eq(projects.id, id))
+    .run();
+  return getProject(id);
+}
+
+// ─────────────────────────────────────────────────────────── задачи
+
+export function listTasks(projectId: string): TaskRow[] {
+  const db = openDatabase();
+  return db
+    .select()
+    .from(tasks)
+    .where(eq(tasks.projectId, projectId))
+    .orderBy(asc(tasks.boardOrder), asc(tasks.createdAt))
+    .all() as TaskRow[];
+}
+
+function getTask(id: string): TaskRow {
+  const db = openDatabase();
+  const row = db.select().from(tasks).where(eq(tasks.id, id)).get();
+  if (!row) throw new Error('Задача не найдена');
+  return row as TaskRow;
+}
+
+function taskFields(input: TaskInput, currencyCode: string) {
+  return {
+    title: requireText(input.title, 'название задачи'),
+    description: input.description.trim(),
+    status: input.status,
+    priority: input.priority,
+    isBillable: input.isBillable ? 1 : 0,
+    estimateMinutes:
+      input.estimateMinutes === null || Number.isNaN(input.estimateMinutes)
+        ? null
+        : Math.max(0, Math.trunc(input.estimateMinutes)),
+    fixedPriceMinor: parseMinor(input.fixedPrice, currencyCode),
+    plannedFrom: normaliseDate(input.plannedFrom),
+    plannedTo: normaliseDate(input.plannedTo)
+  };
+}
+
+export function createTask(input: TaskInput): TaskRow {
+  const db = openDatabase();
+  const project = getProject(input.projectId);
+
+  // Новая задача становится последней в своей колонке доски.
+  const siblings = listTasks(input.projectId).filter((task) => task.status === input.status);
+  const boardOrder = siblings.reduce((max, task) => Math.max(max, task.boardOrder), -1) + 1;
+
+  const row = {
+    id: newId('tsk'),
+    projectId: input.projectId,
+    ...taskFields(input, project.currency),
+    boardOrder,
+    createdAt: Date.now(),
+    archivedAt: null
+  };
+  db.insert(tasks).values(row).run();
+  return row as TaskRow;
+}
+
+export function updateTask(id: string, input: TaskInput): TaskRow {
+  const db = openDatabase();
+  const project = getProject(input.projectId);
+  db.update(tasks).set(taskFields(input, project.currency)).where(eq(tasks.id, id)).run();
+  return getTask(id);
+}
+
+export function setTaskArchived(id: string, archived: boolean): TaskRow {
+  const db = openDatabase();
+  db.update(tasks)
+    .set({ archivedAt: archived ? Date.now() : null })
+    .where(eq(tasks.id, id))
+    .run();
+  return getTask(id);
+}
+
+/** Сколько задач у проекта — нужно списку проектов. */
+export function countActiveTasks(projectId: string): number {
+  const db = openDatabase();
+  return db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.projectId, projectId), isNull(tasks.archivedAt)))
+    .all().length;
+}

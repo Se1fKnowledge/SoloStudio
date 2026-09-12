@@ -32,7 +32,11 @@ export default defineConfig({
     root: resolve(__dirname, 'src'),
     plugins: [react(), tailwindcss()],
     resolve: {
-      alias: { '@': resolve(__dirname, 'src') }
+      alias: {
+        '@': resolve(__dirname, 'src'),
+        // Тот же алиас объявлен в tsconfig.web.json; здесь он нужен сборщику.
+        '@shared': resolve(__dirname, 'src/shared')
+      }
     },
     build: {
       outDir: resolve(__dirname, 'out/renderer'),

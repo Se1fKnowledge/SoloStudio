@@ -1,14 +1,28 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { IPC, type AppInfo } from '../src/shared/ipc-api';
-import { runDbSmokeTest } from './db/smoke';
+import type { ClientInput, ProjectInput, TaskInput } from '../src/shared/ipc-api';
+import { closeDatabase, databaseFile, openDatabase } from './db';
+import { runCatalogSmokeTest, runDbSmokeTest } from './db/smoke';
+import * as catalog from './services/catalog';
 
-/** Ключ запуска для самопроверки БД: --smoke-db=<путь к файлу отчёта>. */
-const SMOKE_PREFIX = '--smoke-db=';
+/**
+ * Ключи запуска для самопроверок:
+ *   --smoke-db=<файл>                   нативный модуль и доступ к SQLite
+ *   --smoke-catalog=<файл> --smoke-phase=write|read
+ *                                       сценарий DoD для M1 в два запуска
+ */
+const SMOKE_DB_PREFIX = '--smoke-db=';
+const SMOKE_CATALOG_PREFIX = '--smoke-catalog=';
+const SMOKE_PHASE_PREFIX = '--smoke-phase=';
 
-const smokeReportPath = process.argv
-  .find((arg) => arg.startsWith(SMOKE_PREFIX))
-  ?.slice(SMOKE_PREFIX.length);
+function argValue(prefix: string): string | undefined {
+  return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+}
+
+const smokeReportPath = argValue(SMOKE_DB_PREFIX);
+const catalogReportPath = argValue(SMOKE_CATALOG_PREFIX);
+const catalogPhase = argValue(SMOKE_PHASE_PREFIX) === 'read' ? 'read' : 'write';
 
 function collectAppInfo(): AppInfo {
   return {
@@ -19,7 +33,8 @@ function collectAppInfo(): AppInfo {
     platform: process.platform,
     arch: process.arch,
     packaged: app.isPackaged,
-    userDataPath: app.getPath('userData')
+    userDataPath: app.getPath('userData'),
+    databaseFile: databaseFile()
   };
 }
 
@@ -60,6 +75,53 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
+/**
+ * Обработчики IPC.
+ *
+ * Каждый вызов синхронный внутри: better-sqlite3 работает без промисов, а
+ * ipcMain.handle всё равно оборачивает результат в промис для интерфейса.
+ * Исключения превращаются в отказ промиса, и интерфейс показывает текст
+ * ошибки — поэтому сообщения в сервисах написаны человеческим языком.
+ */
+function registerIpcHandlers(): void {
+  ipcMain.handle(IPC.appInfo, () => collectAppInfo());
+
+  ipcMain.handle(IPC.clientsList, () => {
+    const rows = catalog.listClients();
+    // В разработке видно в терминале, что цепочка интерфейс → preload →
+    // главный процесс → SQLite действительно замкнулась.
+    if (!app.isPackaged) console.log(`[ipc] ${IPC.clientsList} → строк: ${rows.length}`);
+    return rows;
+  });
+  ipcMain.handle(IPC.clientsCreate, (_event, input: ClientInput) => catalog.createClient(input));
+  ipcMain.handle(IPC.clientsUpdate, (_event, id: string, input: ClientInput) =>
+    catalog.updateClient(id, input)
+  );
+  ipcMain.handle(IPC.clientsArchive, (_event, id: string, archived: boolean) =>
+    catalog.setClientArchived(id, archived)
+  );
+
+  ipcMain.handle(IPC.projectsList, (_event, clientId: string | null) =>
+    catalog.listProjects(clientId)
+  );
+  ipcMain.handle(IPC.projectsCreate, (_event, input: ProjectInput) => catalog.createProject(input));
+  ipcMain.handle(IPC.projectsUpdate, (_event, id: string, input: ProjectInput) =>
+    catalog.updateProject(id, input)
+  );
+  ipcMain.handle(IPC.projectsArchive, (_event, id: string, archived: boolean) =>
+    catalog.setProjectArchived(id, archived)
+  );
+
+  ipcMain.handle(IPC.tasksList, (_event, projectId: string) => catalog.listTasks(projectId));
+  ipcMain.handle(IPC.tasksCreate, (_event, input: TaskInput) => catalog.createTask(input));
+  ipcMain.handle(IPC.tasksUpdate, (_event, id: string, input: TaskInput) =>
+    catalog.updateTask(id, input)
+  );
+  ipcMain.handle(IPC.tasksArchive, (_event, id: string, archived: boolean) =>
+    catalog.setTaskArchived(id, archived)
+  );
+}
+
 function main(): void {
   app.on('second-instance', () => {
     const [existing] = BrowserWindow.getAllWindows();
@@ -77,15 +139,10 @@ function main(): void {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 
-  ipcMain.handle(IPC.appInfo, () => {
-    const info = collectAppInfo();
-    // В разработке видно в терминале, что цепочка
-    // интерфейс → preload → главный процесс действительно замкнулась.
-    if (!app.isPackaged) {
-      console.log(`[ipc] ${IPC.appInfo} → ${info.platform}/${info.arch}, Electron ${info.electron}`);
-    }
-    return info;
-  });
+  // База закрывается явно: WAL-файл должен корректно слиться при выходе.
+  app.on('will-quit', () => closeDatabase());
+
+  registerIpcHandlers();
 
   void app.whenReady().then(() => {
     if (smokeReportPath !== undefined) {
@@ -93,6 +150,16 @@ function main(): void {
       app.exit(ok ? 0 : 1);
       return;
     }
+
+    if (catalogReportPath !== undefined) {
+      const ok = runCatalogSmokeTest(catalogReportPath, catalogPhase);
+      app.exit(ok ? 0 : 1);
+      return;
+    }
+
+    // Базу открываем до окна: если миграции не применились, лучше узнать об
+    // этом сразу и из главного процесса, а не из пустого списка в интерфейсе.
+    openDatabase();
     createWindow();
   });
 }
@@ -101,7 +168,7 @@ function main(): void {
 // раздел 2 промпта прямо предупреждает, что так файл можно повредить.
 // В режиме самопроверки блокировка не нужна: он не открывает окон и не
 // трогает рабочую базу.
-const isSmokeRun = smokeReportPath !== undefined;
+const isSmokeRun = smokeReportPath !== undefined || catalogReportPath !== undefined;
 if (!isSmokeRun && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
