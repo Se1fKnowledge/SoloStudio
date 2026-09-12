@@ -26,8 +26,8 @@ Xcode и node-gyp **не требуются**: `better-sqlite3` поставля
 
 | Файл | Чем отличается |
 |---|---|
-| `SoloStudio-0.1.0-setup-x64.exe` | обычный установщик, можно выбрать папку, появится в меню «Пуск» |
-| `SoloStudio 0.1.0.exe` | переносимая версия, запускается без установки, годится для флешки |
+| `SoloStudio-<версия>-setup-x64.exe` | обычный установщик, можно выбрать папку, появится в меню «Пуск» |
+| `SoloStudio <версия>.exe` | переносимая версия, запускается без установки, годится для флешки |
 
 При первом запуске появится синее окно **«Система Windows защитила ваш компьютер»**.
 Нажмите **«Подробнее»**, затем **«Выполнить в любом случае»**.
@@ -127,11 +127,11 @@ npm run dev
 **AppImage** — не требует установки:
 
 ```bash
-chmod +x SoloStudio-0.1.0.AppImage
+chmod +x SoloStudio-*.AppImage
 ```
 
 ```bash
-./SoloStudio-0.1.0.AppImage
+./SoloStudio-*.AppImage
 ```
 
 Если AppImage не запускается и жалуется на FUSE, доустановите библиотеку:
@@ -140,7 +140,7 @@ chmod +x SoloStudio-0.1.0.AppImage
 **Пакет .deb** — для Debian, Ubuntu и производных:
 
 ```bash
-sudo apt install ./solostudio_0.1.0_amd64.deb
+sudo apt install ./solostudio_*_amd64.deb
 ```
 
 После установки приложение появится в меню, а в терминале запускается командой
@@ -160,7 +160,7 @@ Ubuntu 24.04 и другие свежие дистрибутивы ограни�
 песочницы:
 
 ```bash
-./SoloStudio-0.1.0.AppImage --no-sandbox
+./SoloStudio-*.AppImage --no-sandbox
 ```
 
 Оговорка: настольный Linux мы проверить не смогли — под рукой была только Windows,
