@@ -8,8 +8,9 @@ import { SettingsPanel } from './features/settings/SettingsPanel';
 /**
  * Milestone M2: ядро таймера.
  *
- * Экраны: учёт времени, справочник клиентов и задач, настройки. Канбан-доска,
- * диаграмма Ганта, финансовый дашборд и отчёты клиенту приходят на M4–M8.
+ * Экраны: учёт времени (сетка недели и список за день), справочник клиентов
+ * и задач, настройки. Канбан-доска, диаграмма Ганта, финансовый дашборд и
+ * отчёты клиенту приходят на M4–M8.
  */
 type Tab = 'timer' | 'catalog' | 'settings';
 
@@ -61,7 +62,7 @@ export function App(): ReactElement {
               key={item.id}
               onClick={() => setTab(item.id)}
               className={`rounded px-3 py-1.5 text-sm ${
-                tab === item.id ? 'bg-accent-soft font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
+                tab === item.id ? 'bg-accent/15 font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
               }`}
             >
               {item.label}

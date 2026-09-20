@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
-import { addDays, formatClock, humanDay } from '@shared/dates';
+import { addDays, dayKey, formatClock, humanDay } from '@shared/dates';
 import { useToday } from '@/clock';
 import { plainButton, smallButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
@@ -12,12 +12,15 @@ import { SessionForm } from './SessionForm';
 export function SessionsToday(): ReactElement {
   const { sessions, day, setDay, busy, removeSession, confirmSessions } = useTimer();
   const today = useToday();
-  // null — форма закрыта. «Сейчас» запоминается в момент нажатия: подставлять
-  // в поля время отрисовки нельзя, да и незачем — человеку нужен тот момент,
-  // когда он решил внести отрезок.
-  const [form, setForm] = useState<{ row: SessionView | null; now: number } | null>(null);
+  // null — форма закрыта.
+  const [form, setForm] = useState<{ row: SessionView | null } | null>(null);
 
-  const closed = sessions.filter((session) => session.endedAt !== null);
+  // В хранилище лежит вся показанная неделя, поэтому список берёт из неё свой
+  // день. Отрезок, перешедший через полночь, остаётся в том дне, когда работа
+  // началась: именно тогда её и делали.
+  const rows = sessions.filter((session) => dayKey(session.startedAt) === day);
+
+  const closed = rows.filter((session) => session.endedAt !== null);
   const totalMinutes = closed.reduce((sum, session) => sum + session.minutes, 0);
   const billableMinutes = closed
     .filter((session) => session.isBillable === 1)
@@ -62,21 +65,18 @@ export function SessionsToday(): ReactElement {
             подтвердить все ({drafts.length})
           </button>
         )}
-        <button
-          className={plainButton}
-          onClick={() => setForm({ row: null, now: Date.now() })}
-        >
+        <button className={plainButton} onClick={() => setForm({ row: null })}>
           + вручную
         </button>
       </header>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        {sessions.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="px-4 py-10 text-center text-sm text-ink-3">
             За этот день ничего не учтено. Запустите таймер или внесите время вручную.
           </p>
         ) : (
-          sessions.map((session) => (
+          rows.map((session) => (
             <div
               key={session.id}
               className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 hover:bg-surface-2"
@@ -98,6 +98,9 @@ export function SessionsToday(): ReactElement {
                     {[session.clientName, session.projectName].filter(Boolean).join(' · ') ||
                       'вне проектов'}
                   </span>
+                  {session.endedAt !== null && dayKey(session.endedAt) !== day && (
+                    <span className="text-warn">через полночь</span>
+                  )}
                   {session.source === 'manual' && <span className="text-warn">внесено вручную</span>}
                   {session.isEdited === 1 && <span className="text-warn">правлено</span>}
                   {session.isAmountOverridden === 1 && (
@@ -127,10 +130,7 @@ export function SessionsToday(): ReactElement {
                   >
                     {session.state === 'confirmed' ? 'в черновик' : 'подтвердить'}
                   </button>
-                  <button
-                    className={smallButton}
-                    onClick={() => setForm({ row: session, now: Date.now() })}
-                  >
+                  <button className={smallButton} onClick={() => setForm({ row: session })}>
                     правка
                   </button>
                   <button
@@ -149,9 +149,7 @@ export function SessionsToday(): ReactElement {
         )}
       </div>
 
-      {form !== null && (
-        <SessionForm initial={form.row} now={form.now} onClose={() => setForm(null)} />
-      )}
+      {form !== null && <SessionForm initial={form.row} day={day} onClose={() => setForm(null)} />}
     </section>
   );
 }

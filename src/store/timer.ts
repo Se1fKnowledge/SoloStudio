@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import { playBreakEnd, playBreakStart } from '@/sound';
-import { dayKey, endOfDay, startOfDay } from '@shared/dates';
+import { addDays, dayKey, endOfDay, startOfDay, startOfWeek, weekDays } from '@shared/dates';
+import { isStepMinutes, type StepMinutes } from '@shared/grid';
 import type {
   AppSettings,
   SessionInput,
@@ -20,18 +21,26 @@ import type {
  */
 interface TimerStoreState {
   timer: TimerState | null;
+  /**
+   * Отрезки показанной недели. Загружаются с запасом в сутки назад: отрезок,
+   * начатый в воскресенье в 23:00, виден и в понедельничном столбце сетки.
+   */
   sessions: SessionView[];
   settings: AppSettings | null;
-  /** Какой день показан в списке отрезков. */
+  /** Какой день выбран: он же день по умолчанию в формах. */
   day: string;
+  /** Первый день показанной недели, всегда понедельник. */
+  weekStart: string;
   busy: boolean;
   error: string | null;
-  /** Сообщение о перерыве или автопаузе — показывается полосой над списком. */
+  /** Сообщение о перерыве или автопаузе — показывается полосой над сеткой. */
   notice: string | null;
 
   bootstrap: () => Promise<void>;
   refresh: () => Promise<void>;
   setDay: (day: string) => Promise<void>;
+  setWeek: (weekStart: string) => Promise<void>;
+  setStep: (step: StepMinutes) => Promise<void>;
 
   start: (input: StartTimerInput) => Promise<void>;
   pause: () => Promise<void>;
@@ -59,6 +68,12 @@ function message(cause: unknown): string {
   return String(cause);
 }
 
+/** Шаг сетки хранится в настройках: выбор должен пережить перезапуск. */
+export function stepOf(settings: AppSettings | null): StepMinutes {
+  const value = settings?.gridStepMinutes ?? 30;
+  return isStepMinutes(value) ? value : 30;
+}
+
 let unsubscribe: (() => void) | null = null;
 
 export const useTimer = create<TimerStoreState>((set, get) => {
@@ -74,19 +89,22 @@ export const useTimer = create<TimerStoreState>((set, get) => {
   }
 
   async function reload(): Promise<void> {
-    const day = get().day;
-    const [timer, sessions] = await Promise.all([
-      api().timer.state(),
-      api().sessions.list(startOfDay(day), endOfDay(day))
-    ]);
+    const week = weekDays(get().weekStart);
+    const from = startOfDay(addDays(get().weekStart, -1));
+    const to = endOfDay(week[6] ?? get().weekStart);
+
+    const [timer, sessions] = await Promise.all([api().timer.state(), api().sessions.list(from, to)]);
     set({ timer, sessions });
   }
+
+  const today = dayKey(Date.now());
 
   return {
     timer: null,
     sessions: [],
     settings: null,
-    day: dayKey(Date.now()),
+    day: today,
+    weekStart: startOfWeek(today),
     busy: false,
     error: null,
     notice: null,
@@ -130,8 +148,26 @@ export const useTimer = create<TimerStoreState>((set, get) => {
 
     setDay: (day) =>
       guard(async () => {
-        set({ day });
+        const weekStart = startOfWeek(day);
+        // Перезагружаем, только если день увёл на другую неделю: внутри одной
+        // недели все отрезки уже загружены.
+        if (weekStart === get().weekStart) {
+          set({ day });
+          return;
+        }
+        set({ day, weekStart });
         await reload();
+      }),
+
+    setWeek: (weekStart) =>
+      guard(async () => {
+        set({ weekStart });
+        await reload();
+      }),
+
+    setStep: (step) =>
+      guard(async () => {
+        set({ settings: await api().settings.save({ gridStepMinutes: step }) });
       }),
 
     start: (input) =>

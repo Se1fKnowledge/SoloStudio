@@ -8,6 +8,8 @@
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
+export const DAY_MINUTES = 24 * 60;
+
 /** ms → «2026-09-12». */
 export function dayKey(ms: number): string {
   const date = new Date(ms);
@@ -33,6 +35,31 @@ export function addDays(key: string, days: number): string {
 export function formatClock(ms: number): string {
   const date = new Date(ms);
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Сколько минут прошло с начала суток по настенным часам. */
+export function minutesOfDay(ms: number): number {
+  const date = new Date(ms);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+/** Минуты от начала суток → «14:35». */
+export function formatMinutesOfDay(minutes: number): string {
+  const whole = Math.max(0, Math.min(DAY_MINUTES, Math.round(minutes)));
+  return `${pad(Math.floor(whole / 60) % 24)}:${pad(whole % 60)}`;
+}
+
+/**
+ * День плюс время → миллисекунды.
+ *
+ * Учёт времени ведётся в пределах суток, поэтому в формах указывается день
+ * и два времени, а не две полные даты. Отрезок, перешедший через полночь,
+ * получает следующий день на стороне вызывающего кода.
+ */
+export function combineDayTime(day: string, time: string): number {
+  const match = /^(\d{1,2}):(\d{2})/.exec(time);
+  if (!match) throw new Error(`Неверное время: ${time}`);
+  return startOfDay(day) + Number(match[1]) * 60 * 60 * 1000 + Number(match[2]) * 60 * 1000;
 }
 
 /** ms → «2026-09-12T14:35» для input type="datetime-local". */
@@ -64,8 +91,45 @@ const MONTHS = [
   'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
 ];
 
+const WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+
 /** «2026-09-12» → «12 сентября». */
 export function humanDay(key: string): string {
   const date = new Date(startOfDay(key));
   return `${date.getDate()} ${MONTHS[date.getMonth()] ?? ''}`;
+}
+
+/** «2026-09-12» → «сб». */
+export function weekdayShort(key: string): string {
+  return WEEKDAYS[new Date(startOfDay(key)).getDay()] ?? '';
+}
+
+/** «2026-09-12» → «12.09». */
+export function shortDay(key: string): string {
+  const date = new Date(startOfDay(key));
+  return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}`;
+}
+
+/** Понедельник недели, в которую попал день: неделя начинается с понедельника. */
+export function startOfWeek(key: string): string {
+  const weekday = new Date(startOfDay(key)).getDay();
+  return addDays(key, weekday === 0 ? -6 : 1 - weekday);
+}
+
+/** Семь дней недели, начиная с её первого дня. */
+export function weekDays(start: string): string[] {
+  return [0, 1, 2, 3, 4, 5, 6].map((offset) => addDays(start, offset));
+}
+
+/** «15–21 сентября» или «29 сентября — 5 октября», если неделя на стыке месяцев. */
+export function humanWeek(start: string): string {
+  const from = new Date(startOfDay(start));
+  const to = new Date(startOfDay(addDays(start, 6)));
+  if (from.getMonth() === to.getMonth()) {
+    return `${from.getDate()}–${to.getDate()} ${MONTHS[to.getMonth()] ?? ''}`;
+  }
+  return (
+    `${from.getDate()} ${MONTHS[from.getMonth()] ?? ''} — ` +
+    `${to.getDate()} ${MONTHS[to.getMonth()] ?? ''}`
+  );
 }

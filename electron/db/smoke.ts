@@ -8,9 +8,15 @@ import { workSessions } from './schema';
 import { eq, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
 import * as timer from '../services/timer';
-import { listOpenSessions, listSessions } from '../services/sessions';
+import {
+  createManualSession,
+  listOpenSessions,
+  listSessions
+} from '../services/sessions';
 import { amountMinor } from '../../src/shared/money';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
+import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
+import { sliceForDay } from '../../src/shared/grid';
 
 /**
  * Самопроверка нативного модуля — часть Definition of Done для M0.
@@ -292,7 +298,63 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       report.taskTitle = view?.taskTitle ?? null;
       report.state = view?.state ?? null;
 
+      // Работа в пределах суток может перейти через полночь: начал в 23:00,
+      // закончил в 01:00 — это два часа одной работы. Запись остаётся одной,
+      // а в сетке недели рисуется двумя кусками, по куску в каждом столбце.
+      const crossDay = addDays(dayKey(found.startedAt), -3);
+      const nextDay = addDays(crossDay, 1);
+      const crossStart = startOfDay(crossDay) + 23 * 60 * 60_000;
+      const crossEnd = startOfDay(nextDay) + 60 * 60_000;
+
+      const crossing = createManualSession({
+        taskId: found.taskId,
+        isBillable: true,
+        note: 'работа через полночь',
+        startedAt: crossStart,
+        endedAt: crossEnd,
+        amount: ''
+      });
+
+      const firstPiece = sliceForDay(
+        crossStart,
+        crossEnd,
+        startOfDay(crossDay),
+        startOfDay(nextDay)
+      );
+      const secondPiece = sliceForDay(
+        crossStart,
+        crossEnd,
+        startOfDay(nextDay),
+        startOfDay(addDays(nextDay, 1))
+      );
+      // Отрезок принадлежит тому дню, когда работа началась.
+      const inStartDay = listSessions(startOfDay(crossDay), endOfDay(crossDay)).some(
+        (row) => row.id === crossing.id
+      );
+
+      report.crossesMidnight = {
+        minutes: crossing.minutes,
+        amountMinor: crossing.amountMinor,
+        firstPiece,
+        secondPiece,
+        listedInStartDay: inStartDay
+      };
+
+      const crossingOk =
+        crossing.minutes === 120 &&
+        crossing.amountMinor === amountMinor(120, 250000) &&
+        firstPiece !== null &&
+        firstPiece.topMinutes === 23 * 60 &&
+        firstPiece.lengthMinutes === 60 &&
+        firstPiece.cutEnd &&
+        secondPiece !== null &&
+        secondPiece.topMinutes === 0 &&
+        secondPiece.lengthMinutes === 60 &&
+        secondPiece.cutStart &&
+        inStartDay;
+
       report.ok =
+        crossingOk &&
         found.pausedMs >= IDLE_MS &&
         closed.minutes === expectedMinutes &&
         expectedMinutes === 85 &&
@@ -325,7 +387,10 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
  *
  * Окно невидимое: проверка должна работать и в CI, где её запускают под xvfb.
  */
-export async function runRendererSmokeTest(reportPath: string): Promise<boolean> {
+export async function runRendererSmokeTest(
+  reportPath: string,
+  shotPath?: string
+): Promise<boolean> {
   const report: Record<string, unknown> = {
     ok: false,
     startedAt: new Date().toISOString(),
@@ -383,12 +448,29 @@ export async function runRendererSmokeTest(reportPath: string): Promise<boolean>
       `(() => {
         const root = document.getElementById('root');
         const text = document.body.innerText;
+        const blockGeometry = Array.from(document.querySelectorAll('[data-session]')).map((el) => {
+          const column = el.parentElement;
+          const height = column === null ? 0 : column.getBoundingClientRect().height;
+          const expectedTop = (Number(el.getAttribute('data-top')) / 1440) * height;
+          const actualTop = parseFloat(el.style.top);
+          return {
+            top: Math.round(actualTop),
+            expectedTop: Math.round(expectedTop),
+            offBy: Math.abs(actualTop - expectedTop)
+          };
+        });
         return {
           bridge: typeof window.solostudio === 'object' && window.solostudio !== null,
           mounted: root !== null && root.childElementCount > 0,
           heading: text.includes('SoloStudio'),
           tabs: ['Время', 'Клиенты и задачи', 'Настройки'].filter((t) => text.includes(t)),
           counter: /\\d\\d:\\d\\d:\\d\\d/.test(text),
+          weekColumns: ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].filter((d) => text.includes(d)),
+          stepButtons: ['1 ч', '30 м', '15 м', '5 м'].filter((s) => text.includes(s)),
+          hourRuler: /\\b12:00\\b/.test(text) && /\\b23:00\\b/.test(text),
+          blocks: blockGeometry.length,
+          misplacedBlocks: blockGeometry.filter((b) => b.offBy > 1).length,
+          blockGeometry,
           bridgeMissingScreen: text.includes('Мост preload не загрузился')
         };
       })()`
@@ -398,6 +480,12 @@ export async function runRendererSmokeTest(reportPath: string): Promise<boolean>
       heading: boolean;
       tabs: string[];
       counter: boolean;
+      blocks: number;
+      misplacedBlocks: number;
+      blockGeometry: { top: number; expectedTop: number; offBy: number }[];
+      weekColumns: string[];
+      stepButtons: string[];
+      hourRuler: boolean;
       bridgeMissingScreen: boolean;
     };
 
@@ -406,8 +494,23 @@ export async function runRendererSmokeTest(reportPath: string): Promise<boolean>
     report.heading = probe.heading;
     report.tabs = probe.tabs;
     report.counter = probe.counter;
+    report.blocks = probe.blocks;
+    report.misplacedBlocks = probe.misplacedBlocks;
+    report.blockGeometry = probe.blockGeometry;
+    report.weekColumns = probe.weekColumns;
+    report.stepButtons = probe.stepButtons;
+    report.hourRuler = probe.hourRuler;
     report.bridgeMissingScreen = probe.bridgeMissingScreen;
     report.consoleErrors = consoleErrors;
+
+    // Снимок окна: текстовые проверки не покажут, что сетка разъехалась
+    // или что блоки легли мимо делений. Делается по требованию, ключом
+    // --smoke-shot, и в обычном прогоне самопроверки не участвует.
+    if (shotPath !== undefined) {
+      const image = await window.webContents.capturePage();
+      writeFileSync(shotPath, image.toPNG());
+      report.shot = shotPath;
+    }
 
     report.ok =
       probe.bridge &&
@@ -415,6 +518,10 @@ export async function runRendererSmokeTest(reportPath: string): Promise<boolean>
       probe.heading &&
       probe.tabs.length === 3 &&
       probe.counter &&
+      probe.misplacedBlocks === 0 &&
+      probe.weekColumns.length === 7 &&
+      probe.stepButtons.length === 4 &&
+      probe.hourRuler &&
       !probe.bridgeMissingScreen &&
       consoleErrors.length === 0;
   } catch (error) {

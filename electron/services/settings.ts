@@ -23,7 +23,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   /** Ставка по умолчанию, когда у проекта она не задана, в копейках за час. */
   defaultRateMinorPerHour: 0,
   /** Валюта по умолчанию для новых проектов. */
-  defaultCurrency: 'RUB'
+  defaultCurrency: 'RUB',
+  /** Шаг разметки сетки недели: получасовые деления читаются легче всего. */
+  gridStepMinutes: 30
 };
 
 function parse<K extends keyof AppSettings>(key: K, raw: string): AppSettings[K] {

@@ -1,0 +1,113 @@
+/**
+ * Геометрия сетки тайм-блокинга.
+ *
+ * Чистые функции без обращений к DOM: их использует экран недели и
+ * самопроверка. Главное здесь — отрезок, перешедший через полночь. В базе
+ * он остаётся одной записью (начал в 23:00, кончил в 01:00 — это два часа
+ * одной работы), а в сетке его приходится рисовать в двух столбцах.
+ */
+
+export const STEP_MINUTES = [60, 30, 15, 5] as const;
+
+export type StepMinutes = (typeof STEP_MINUTES)[number];
+
+export const STEP_LABELS: Record<StepMinutes, string> = {
+  60: '1 ч',
+  30: '30 м',
+  15: '15 м',
+  5: '5 м'
+};
+
+export function isStepMinutes(value: number): value is StepMinutes {
+  return (STEP_MINUTES as readonly number[]).includes(value);
+}
+
+/**
+ * Высота часа в точках при выбранном шаге.
+ *
+ * Чем мельче шаг, тем выше час: иначе пятиминутный отрезок превратился бы
+ * в полоску в четыре точки, по которой невозможно попасть.
+ */
+export function hourHeight(step: StepMinutes): number {
+  switch (step) {
+    case 60:
+      return 48;
+    case 30:
+      return 64;
+    case 15:
+      return 96;
+    case 5:
+      return 144;
+  }
+}
+
+/** Округление к ближайшему делению сетки. */
+export function snapMinutes(minutes: number, step: StepMinutes): number {
+  return Math.round(minutes / step) * step;
+}
+
+/** Видимая часть отрезка в пределах одних суток. */
+export interface DaySlice {
+  /** Минуты от начала суток до верхнего края. */
+  topMinutes: number;
+  /** Высота в минутах по настенным часам. */
+  lengthMinutes: number;
+  /** Отрезок начался в предыдущих сутках. */
+  cutStart: boolean;
+  /** Отрезок продолжается в следующих сутках. */
+  cutEnd: boolean;
+}
+
+/**
+ * Часть отрезка, попадающая в заданные сутки, или `null`, если не попадает.
+ *
+ * Положение считается по настенным часам, а не делением на длительность
+ * суток: при переходе на летнее время сутки длятся 23 или 25 часов, а
+ * линейка слева всё равно нарисована от 00:00 до 24:00, и блок должен
+ * совпадать с её делениями.
+ */
+export function sliceForDay(
+  startedAt: number,
+  endedAt: number,
+  dayStart: number,
+  dayEnd: number
+): DaySlice | null {
+  if (endedAt <= dayStart || startedAt >= dayEnd) return null;
+
+  const from = Math.max(startedAt, dayStart);
+  const to = Math.min(endedAt, dayEnd);
+
+  const topMinutes = from <= dayStart ? 0 : minutesOfDayLocal(from);
+  const bottomMinutes = to >= dayEnd ? 24 * 60 : minutesOfDayLocal(to);
+
+  return {
+    topMinutes,
+    lengthMinutes: Math.max(0, bottomMinutes - topMinutes),
+    cutStart: startedAt < dayStart,
+    cutEnd: endedAt > dayEnd
+  };
+}
+
+function minutesOfDayLocal(ms: number): number {
+  const date = new Date(ms);
+  return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
+}
+
+/**
+ * Границы нового отрезка по движению указателя.
+ *
+ * Возвращает минуты от начала суток. Тянуть можно в обе стороны, поэтому
+ * порядок концов не важен; нулевая протяжка превращается в один шаг сетки,
+ * иначе щелчок по пустому месту не создавал бы ничего.
+ */
+export function rangeFromDrag(
+  fromMinutes: number,
+  toMinutes: number,
+  step: StepMinutes
+): { startMinutes: number; endMinutes: number } {
+  const a = snapMinutes(Math.min(fromMinutes, toMinutes), step);
+  const b = snapMinutes(Math.max(fromMinutes, toMinutes), step);
+  const start = Math.max(0, Math.min(24 * 60 - step, a));
+  const end = Math.min(24 * 60, Math.max(start + step, b));
+  return { startMinutes: start, endMinutes: end };
+}

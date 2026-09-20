@@ -32,11 +32,13 @@ import { getSettings, saveSettings } from './services/settings';
  *   --smoke-timer=<файл> --smoke-phase=start|recover
  *                                       сценарий DoD для M2 в два запуска
  *   --smoke-renderer=<файл>             окно отрисовывается без ошибок
+ *   --smoke-shot=<файл.png>             вдобавок снять окно в картинку
  */
 const SMOKE_DB_PREFIX = '--smoke-db=';
 const SMOKE_CATALOG_PREFIX = '--smoke-catalog=';
 const SMOKE_TIMER_PREFIX = '--smoke-timer=';
 const SMOKE_RENDERER_PREFIX = '--smoke-renderer=';
+const SMOKE_SHOT_PREFIX = '--smoke-shot=';
 const SMOKE_PHASE_PREFIX = '--smoke-phase=';
 
 function argValue(prefix: string): string | undefined {
@@ -47,6 +49,7 @@ const smokeReportPath = argValue(SMOKE_DB_PREFIX);
 const catalogReportPath = argValue(SMOKE_CATALOG_PREFIX);
 const timerReportPath = argValue(SMOKE_TIMER_PREFIX);
 const rendererReportPath = argValue(SMOKE_RENDERER_PREFIX);
+const rendererShotPath = argValue(SMOKE_SHOT_PREFIX);
 const smokePhase = argValue(SMOKE_PHASE_PREFIX);
 const catalogPhase = smokePhase === 'read' ? 'read' : 'write';
 const timerPhase = smokePhase === 'recover' ? 'recover' : 'start';
@@ -271,7 +274,7 @@ function main(): void {
       // Экран обращается к базе через IPC сразу после появления, поэтому
       // соединение открывается до окна — как и в рабочем режиме.
       openDatabase();
-      const ok = await runRendererSmokeTest(rendererReportPath);
+      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath);
       app.exit(ok ? 0 : 1);
       return;
     }

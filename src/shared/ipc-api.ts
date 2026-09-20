@@ -200,6 +200,8 @@ export interface AppSettings {
   breakSound: boolean;
   defaultRateMinorPerHour: number;
   defaultCurrency: string;
+  /** Шаг разметки сетки недели в минутах: 60, 30, 15 или 5. */
+  gridStepMinutes: number;
 }
 
 export interface TimerState {
