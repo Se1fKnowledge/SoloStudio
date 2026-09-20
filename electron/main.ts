@@ -23,6 +23,7 @@ import * as sessions from './services/sessions';
 import * as timer from './services/timer';
 import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from './services/scheduler';
 import { getSettings, saveSettings } from './services/settings';
+import * as tags from './services/tags';
 
 /**
  * Ключи запуска для самопроверок:
@@ -167,6 +168,10 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
+  ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.tagsList, () => tags.listTags());
+  ipcMain.handle(IPC.tagsCreate, (_event, name: string) => tags.createTag(name));
 
   // ── таймер. Каждая операция возвращает полное состояние ──
   ipcMain.handle(IPC.timerState, () => timerState());

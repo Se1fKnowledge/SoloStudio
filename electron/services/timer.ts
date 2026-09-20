@@ -1,8 +1,8 @@
 import { eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { tasks, workSessions } from '../db/schema';
+import { projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { resolveRateForTask } from './rates';
+import { resolveRate } from './rates';
 import { amountMinor } from '../../src/shared/money';
 import { elapsedMs, minutesFromMs } from '../../src/shared/timer-math';
 import type { SessionRow, StartTimerInput } from '../../src/shared/ipc-api';
@@ -61,14 +61,19 @@ export function startTimer(input: StartTimerInput): SessionRow {
 
   // Задачу и ставку разрешаем до транзакции: обращения к другим таблицам
   // внутри неё удлинили бы блокировку без пользы.
-  const projectId =
-    input.taskId === null
-      ? null
-      : (db.select().from(tasks).where(eq(tasks.id, input.taskId)).get()?.projectId ?? null);
+  let projectId: string | null = null;
+  if (input.taskId !== null) {
+    const task = db.select().from(tasks).where(eq(tasks.id, input.taskId)).get();
+    if (!task) throw new Error('Задача не найдена');
+    projectId = task.projectId;
+  } else if (input.projectId !== null) {
+    // Время можно засекать на проект целиком, без задачи (БТ2.7).
+    const project = db.select().from(projects).where(eq(projects.id, input.projectId)).get();
+    if (!project) throw new Error('Проект не найден');
+    projectId = project.id;
+  }
 
-  if (input.taskId !== null && projectId === null) throw new Error('Задача не найдена');
-
-  const rate = resolveRateForTask(input.taskId);
+  const rate = resolveRate(input.taskId, input.projectId);
 
   const row = {
     id: newId('ses'),

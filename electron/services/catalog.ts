@@ -9,6 +9,7 @@ import type {
   ProjectInput,
   ProjectRow,
   TaskInput,
+  ProjectPickerRow,
   TaskPickerRow,
   TaskRow
 } from '../../src/shared/ipc-api';
@@ -247,6 +248,22 @@ export function countActiveTasks(projectId: string): number {
  * (клиент → проект → задача) при каждом запуске неудобно, а архивные
  * задачи в выборе не нужны вовсе.
  */
+/** Плоский список проектов: время можно учитывать на проект целиком. */
+export function listAllProjects(): ProjectPickerRow[] {
+  const db = openDatabase();
+  return db
+    .select({
+      id: projects.id,
+      name: projects.name,
+      clientName: clients.name
+    })
+    .from(projects)
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(isNull(projects.archivedAt))
+    .orderBy(asc(clients.name), asc(projects.name))
+    .all();
+}
+
 export function listAllTasks(): TaskPickerRow[] {
   const db = openDatabase();
   return db

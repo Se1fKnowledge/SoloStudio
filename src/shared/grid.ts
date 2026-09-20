@@ -111,3 +111,63 @@ export function rangeFromDrag(
   const end = Math.min(24 * 60, Math.max(start + step, b));
   return { startMinutes: start, endMinutes: end };
 }
+
+/** Место блока в столбце, когда отрезки накладываются друг на друга. */
+export interface Lane {
+  /** Номер дорожки слева направо. */
+  lane: number;
+  /** Сколько всего дорожек в этой группе наложившихся отрезков. */
+  lanes: number;
+}
+
+/**
+ * Разложить отрезки дня по дорожкам.
+ *
+ * Пересечения в учтённом времени служба не допускает, но идущий таймер может
+ * наложиться на уже учтённый час, да и данные, перенесённые с другого
+ * устройства, бывают какими угодно. Прятать один отрезок под другим нельзя:
+ * человек должен видеть, что час записан дважды.
+ *
+ * Дорожки считаются по группам: отрезки, связанные наложениями, делят ширину
+ * между собой, а следующая группа снова занимает столбец целиком.
+ */
+export function layoutDay(items: { topMinutes: number; lengthMinutes: number }[]): Lane[] {
+  const order = items
+    .map((item, index) => ({ index, top: item.topMinutes, bottom: item.topMinutes + item.lengthMinutes }))
+    .sort((a, b) => a.top - b.top || a.bottom - b.bottom);
+
+  const result: Lane[] = items.map(() => ({ lane: 0, lanes: 1 }));
+
+  let group: typeof order = [];
+  let groupEnd = Number.NEGATIVE_INFINITY;
+
+  function closeGroup(): void {
+    if (group.length === 0) return;
+    const laneEnds: number[] = [];
+    for (const item of group) {
+      let lane = laneEnds.findIndex((end) => end <= item.top);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(item.bottom);
+      } else {
+        laneEnds[lane] = item.bottom;
+      }
+      result[item.index] = { lane, lanes: 1 };
+    }
+    for (const item of group) {
+      const place = result[item.index];
+      if (place !== undefined) place.lanes = laneEnds.length;
+    }
+    group = [];
+    groupEnd = Number.NEGATIVE_INFINITY;
+  }
+
+  for (const item of order) {
+    if (item.top >= groupEnd) closeGroup();
+    group.push(item);
+    groupEnd = Math.max(groupEnd, item.bottom);
+  }
+  closeGroup();
+
+  return result;
+}

@@ -7,6 +7,7 @@ import { plainButton, smallButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
+import { TagDots } from './TagPicker';
 
 /** Учтённые отрезки за день: итоги, правка, подтверждение. */
 export function SessionsToday(): ReactElement {
@@ -88,7 +89,12 @@ export function SessionsToday(): ReactElement {
 
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">
-                  {session.taskTitle ?? 'Без задачи'}
+                  {session.taskTitle ?? session.projectName ?? 'Без задачи'}
+                  {session.tags.length > 0 && (
+                    <span className="ml-2">
+                      <TagDots tags={session.tags} />
+                    </span>
+                  )}
                   {session.note !== '' && (
                     <span className="ml-2 text-sm font-normal text-ink-3">{session.note}</span>
                   )}

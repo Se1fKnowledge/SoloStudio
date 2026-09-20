@@ -11,8 +11,10 @@ import * as timer from '../services/timer';
 import {
   createManualSession,
   listOpenSessions,
-  listSessions
+  listSessions,
+  updateSession
 } from '../services/sessions';
+import { createTag, tagsBySession } from '../services/tags';
 import { amountMinor } from '../../src/shared/money';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
@@ -156,6 +158,114 @@ const IDLE_MS = 5 * 60_000;
  * Сам простой подделать нельзя: вместо него проверяется решение о паузе на
  * подставленных значениях и последствия паузы в базе.
  */
+
+/**
+ * Правка отрезка по БТ2.8 — отдельной функцией, чтобы фаза восстановления
+ * не превратилась в простыню.
+ *
+ * Проверяются вещи, которые легко сломать незаметно: ставка при смене
+ * привязки, сохранность тегов при переносе границ и стоимость, заданная
+ * руками. Последнее особенно важно: перенос блока по сетке не должен
+ * пересчитывать сумму, которую человек вписал сам.
+ */
+function editingChecks(sessionId: string, projectId: string | null): Record<string, unknown> {
+  const result: Record<string, unknown> = { ok: false };
+
+  const first = createTag('созвон');
+  const second = createTag('  Созвон ');
+  result.sameTagReused = first.id === second.id;
+
+  const other = createTag('правки');
+  const before = getSessionById(sessionId);
+  if (before === undefined) throw new Error('Отрезок для правки не найден');
+
+  // Привязка меняется с задачи на проект целиком, добавляются теги.
+  const moved = updateSession(sessionId, {
+    taskId: null,
+    projectId,
+    isBillable: true,
+    note: before.note,
+    startedAt: before.startedAt,
+    endedAt: before.endedAt ?? before.startedAt,
+    amount: '',
+    tagIds: [first.id, other.id]
+  });
+  result.taskCleared = moved.taskId === null;
+  result.projectKept = moved.projectId === projectId;
+  result.rateFromProject = moved.rateMinorPerHour;
+  result.tagsAttached = listSessionTags(sessionId).length;
+
+  // Стоимость задаётся руками, потом отрезок переносится на час вперёд:
+  // сумма обязана остаться, а теги — уцелеть.
+  updateSession(sessionId, {
+    taskId: null,
+    projectId,
+    isBillable: true,
+    note: moved.note,
+    startedAt: moved.startedAt,
+    endedAt: moved.endedAt ?? moved.startedAt,
+    amount: '777',
+    tagIds: [first.id, other.id]
+  });
+
+  const shifted = updateSession(sessionId, {
+    taskId: null,
+    projectId,
+    isBillable: true,
+    note: moved.note,
+    startedAt: moved.startedAt + 60 * 60_000,
+    endedAt: (moved.endedAt ?? moved.startedAt) + 60 * 60_000,
+    amount: '777',
+    tagIds: [first.id, other.id]
+  });
+  result.amountKept = shifted.amountMinor;
+  result.overriddenKept = shifted.isAmountOverridden;
+  result.tagsAfterMove = listSessionTags(sessionId).length;
+  result.movedByHour = shifted.startedAt === moved.startedAt + 60 * 60_000;
+
+  // Перенос на уже занятое время отклоняется (БП2).
+  let overlapRejected = false;
+  const neighbour = createManualSession({
+    taskId: null,
+    projectId,
+    isBillable: true,
+    note: 'соседний отрезок',
+    startedAt: shifted.startedAt + 3 * 60 * 60_000,
+    endedAt: shifted.startedAt + 4 * 60 * 60_000,
+    amount: '',
+    tagIds: []
+  });
+  try {
+    updateSession(sessionId, {
+      taskId: null,
+      projectId,
+      isBillable: true,
+      note: shifted.note,
+      startedAt: neighbour.startedAt,
+      endedAt: neighbour.endedAt ?? neighbour.startedAt,
+      amount: '',
+      tagIds: []
+    });
+  } catch {
+    overlapRejected = true;
+  }
+  result.overlapRejected = overlapRejected;
+
+  result.ok =
+    result.sameTagReused === true &&
+    result.taskCleared === true &&
+    result.projectKept === true &&
+    moved.rateMinorPerHour === 250000 &&
+    result.tagsAttached === 2 &&
+    shifted.amountMinor === 77700 &&
+    shifted.isAmountOverridden === 1 &&
+    result.tagsAfterMove === 2 &&
+    result.movedByHour === true &&
+    overlapRejected;
+
+  return result;
+}
+
 export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'): boolean {
   const report: Record<string, unknown> = {
     ok: false,
@@ -193,7 +303,12 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
         plannedTo: null
       });
 
-      const started = timer.startTimer({ taskId: task.id, note: 'вёрстка', isBillable: true });
+      const started = timer.startTimer({
+        taskId: task.id,
+        projectId: null,
+        note: 'вёрстка',
+        isBillable: true
+      });
       report.sessionId = started.id;
       report.rateSnapshot = started.rateMinorPerHour;
 
@@ -213,7 +328,12 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       // БП3: вторая сессия поверх идущей не заводится.
       let secondStartRejected = false;
       try {
-        timer.startTimer({ taskId: task.id, note: 'вторая', isBillable: true });
+        timer.startTimer({
+          taskId: task.id,
+          projectId: null,
+          note: 'вторая',
+          isBillable: true
+        });
       } catch {
         secondStartRejected = true;
       }
@@ -308,11 +428,13 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
 
       const crossing = createManualSession({
         taskId: found.taskId,
+        projectId: null,
         isBillable: true,
         note: 'работа через полночь',
         startedAt: crossStart,
         endedAt: crossEnd,
-        amount: ''
+        amount: '',
+        tagIds: []
       });
 
       const firstPiece = sliceForDay(
@@ -353,7 +475,15 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
         secondPiece.cutStart &&
         inStartDay;
 
+      // БТ2.8: у отрезка правится всё — привязка, теги, границы, длительность
+      // и стоимость. Проверяем самое опасное: смену привязки с задачи на
+      // проект целиком, сохранность тегов при переносе и то, что заданная
+      // руками стоимость переносом не стирается (БП8).
+      const editable = editingChecks(crossing.id, found.projectId);
+      report.editing = editable;
+
       report.ok =
+        editable.ok &&
         crossingOk &&
         found.pausedMs >= IDLE_MS &&
         closed.minutes === expectedMinutes &&
@@ -534,6 +664,14 @@ export async function runRendererSmokeTest(
 
   writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
   return report.ok === true;
+}
+
+function getSessionById(id: string) {
+  return openDatabase().select().from(workSessions).where(eq(workSessions.id, id)).get();
+}
+
+function listSessionTags(id: string): unknown[] {
+  return tagsBySession([id]).get(id) ?? [];
 }
 
 export function runDbSmokeTest(reportPath: string): boolean {

@@ -17,7 +17,38 @@ import type { ResolvedRate } from '../../src/shared/ipc-api';
  * сводятся на уровне проекта, это M6 и M7.
  */
 export function resolveRateForTask(taskId: string | null): ResolvedRate {
+  return resolveRate(taskId, null);
+}
+
+/**
+ * Ставка для отрезка, привязанного к задаче или к проекту целиком.
+ *
+ * Задача важнее: у неё есть свой проект, и если пришли оба, проект из
+ * аргумента не учитывается — иначе появилось бы два источника правды.
+ */
+export function resolveRate(taskId: string | null, projectId: string | null): ResolvedRate {
   const appSettings = getSettings();
+
+  if (taskId === null && projectId !== null) {
+    const db = openDatabase();
+    const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
+    if (!project) throw new Error('Проект не найден');
+
+    if (project.rateMinorPerHour !== null) {
+      return {
+        rateMinorPerHour: project.rateMinorPerHour,
+        source: 'project',
+        currency: project.currency
+      };
+    }
+    return appSettings.defaultRateMinorPerHour > 0
+      ? {
+          rateMinorPerHour: appSettings.defaultRateMinorPerHour,
+          source: 'default',
+          currency: project.currency
+        }
+      : { rateMinorPerHour: null, source: 'none', currency: project.currency };
+  }
 
   if (taskId === null) {
     return appSettings.defaultRateMinorPerHour > 0

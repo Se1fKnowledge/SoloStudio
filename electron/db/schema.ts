@@ -240,6 +240,26 @@ export const workSessions = sqliteTable(
 );
 
 /** Расход по проекту: подписка на инструмент, покупка шрифта и подобное (БТ3.5). */
+/**
+ * Теги отрезка времени (БТ2.8).
+ *
+ * Отдельно от `task_tags`: тег задачи описывает саму работу, а тег отрезка —
+ * конкретный заход. Час по одной и той же задаче может быть и «созвоном», и
+ * «правками», и в отчёте клиенту это разные строки.
+ */
+export const sessionTags = sqliteTable(
+  'session_tags',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => workSessions.id),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => tags.id)
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.tagId] })]
+);
+
 export const expenses = sqliteTable(
   'expenses',
   {

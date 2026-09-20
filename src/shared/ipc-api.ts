@@ -126,6 +126,19 @@ export interface TaskInput {
 }
 
 /** Задача для выбора в таймере: плоский список с контекстом. */
+export interface TagRow {
+  id: string;
+  name: string;
+  colour: string;
+}
+
+/** Проект для выбора: время можно учитывать и на проект целиком, без задачи. */
+export interface ProjectPickerRow {
+  id: string;
+  name: string;
+  clientName: string;
+}
+
 export interface TaskPickerRow {
   id: string;
   title: string;
@@ -166,11 +179,14 @@ export interface SessionView extends SessionRow {
   taskTitle: string | null;
   projectName: string | null;
   clientName: string | null;
+  tags: TagRow[];
 }
 
 export interface StartTimerInput {
   /** null допустим: БТ2.7 разрешает засекать время без указания задачи. */
   taskId: string | null;
+  /** Проект без задачи: время можно учитывать на проект целиком. */
+  projectId: string | null;
   note: string;
   isBillable: boolean;
 }
@@ -178,6 +194,11 @@ export interface StartTimerInput {
 /** Ручной ввод и правка отрезка (БТ2.7, БТ2.8). */
 export interface SessionInput {
   taskId: string | null;
+  /**
+   * Проект без задачи. Учитывается, только когда задача не выбрана: у задачи
+   * свой проект, и два источника правды разошлись бы.
+   */
+  projectId: string | null;
   isBillable: boolean;
   note: string;
   /** Границы передаются миллисекундами: интерфейс знает часовой пояс. */
@@ -185,6 +206,7 @@ export interface SessionInput {
   endedAt: number;
   /** Пусто — посчитать из времени и ставки; иначе задать стоимость руками. */
   amount: string;
+  tagIds: string[];
 }
 
 export interface ResolvedRate {
@@ -235,6 +257,8 @@ export interface SoloStudioApi {
     create(input: ProjectInput): Promise<ProjectRow>;
     update(id: string, input: ProjectInput): Promise<ProjectRow>;
     setArchived(id: string, archived: boolean): Promise<ProjectRow>;
+    /** Все незаархивированные проекты — для выбора, когда задачи нет. */
+    listAll(): Promise<ProjectPickerRow[]>;
   };
   tasks: {
     list(projectId: string): Promise<TaskRow[]>;
@@ -243,6 +267,11 @@ export interface SoloStudioApi {
     setArchived(id: string, archived: boolean): Promise<TaskRow>;
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
+  };
+  tags: {
+    list(): Promise<TagRow[]>;
+    /** Заводит тег или отдаёт существующий с тем же именем. */
+    create(name: string): Promise<TagRow>;
   };
   timer: {
     state(): Promise<TimerState>;
@@ -287,6 +316,9 @@ export const IPC = {
   tasksUpdate: 'tasks:update',
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
+  projectsListAll: 'projects:list-all',
+  tagsList: 'tags:list',
+  tagsCreate: 'tags:create',
 
   timerState: 'timer:state',
   timerStart: 'timer:start',

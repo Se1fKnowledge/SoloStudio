@@ -1,12 +1,12 @@
-import { useEffect, useState, type ReactElement } from 'react';
-import { api } from '@/api';
+import { useState, type ReactElement } from 'react';
 import { useNow } from '@/clock';
 import { formatElapsed, elapsedMs } from '@shared/timer-math';
 import { formatMinor } from '@shared/money';
 import { formatClock } from '@shared/dates';
 import { ghostButton, okButton, plainButton, primaryButton } from '@shared/ui/Field';
-import type { SessionView, TaskPickerRow } from '@shared/ipc-api';
+import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
+import { NO_TARGET, TargetPicker, type Target } from './TargetPicker';
 
 /**
  * Бегущий счётчик. Вынесен в отдельный компонент, чтобы секундный тикер
@@ -33,20 +33,12 @@ function Elapsed({ session, paused }: { session: SessionView; paused: boolean })
  */
 export function TimerBar(): ReactElement {
   const { timer, busy, start, pause, resume, stop, discard } = useTimer();
-  const [tasks, setTasks] = useState<TaskPickerRow[]>([]);
-  const [taskId, setTaskId] = useState<string>('');
+  const [target, setTarget] = useState<Target>(NO_TARGET);
   const [note, setNote] = useState('');
   const [isBillable, setIsBillable] = useState(true);
 
   const active = timer?.active ?? null;
   const paused = active !== null && active.pausedAt !== null;
-
-  useEffect(() => {
-    void api()
-      .tasks.listAll()
-      .then(setTasks)
-      .catch(() => setTasks([]));
-  }, []);
 
   if (active !== null) {
     return (
@@ -59,7 +51,7 @@ export function TimerBar(): ReactElement {
 
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">
-            {active.taskTitle ?? 'Без задачи'}
+            {active.taskTitle ?? active.projectName ?? 'Без задачи'}
             {paused && (
               <span className="ml-2 text-xs text-warn">
                 на паузе
@@ -110,19 +102,13 @@ export function TimerBar(): ReactElement {
     <section className="flex flex-wrap items-center gap-3 rounded-app border border-line bg-surface p-4">
       <div className="font-mono text-3xl font-semibold text-ink-3">00:00:00</div>
 
-      <select
+      {/* БТ2.7: время можно засекать без задачи и даже без проекта,
+          разобрав его потом. */}
+      <TargetPicker
+        value={target}
+        onChange={setTarget}
         className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2"
-        value={taskId}
-        onChange={(event) => setTaskId(event.target.value)}
-      >
-        {/* БТ2.7: время можно засекать и без задачи, разобрав его потом. */}
-        <option value="">— без задачи —</option>
-        {tasks.map((task) => (
-          <option key={task.id} value={task.id}>
-            {task.clientName} · {task.projectName} · {task.title}
-          </option>
-        ))}
-      </select>
+      />
 
       <input
         className="w-56 rounded-lg border border-line bg-surface-2 px-3 py-2"
@@ -143,7 +129,9 @@ export function TimerBar(): ReactElement {
       <button
         className={primaryButton}
         disabled={busy}
-        onClick={() => void start({ taskId: taskId === '' ? null : taskId, note, isBillable })}
+        onClick={() =>
+          void start({ taskId: target.taskId, projectId: target.projectId, note, isBillable })
+        }
       >
         Запустить
       </button>

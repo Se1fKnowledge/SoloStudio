@@ -14,6 +14,8 @@ import {
   type SoloStudioApi,
   type StartTimerInput,
   type TaskInput,
+  type ProjectPickerRow,
+  type TagRow,
   type TaskPickerRow,
   type TaskRow,
   type TimerEvent,
@@ -49,7 +51,8 @@ const api: SoloStudioApi = {
     update: (id: string, input: ProjectInput) =>
       ipcRenderer.invoke(IPC.projectsUpdate, id, input) as Promise<ProjectRow>,
     setArchived: (id: string, archived: boolean) =>
-      ipcRenderer.invoke(IPC.projectsArchive, id, archived) as Promise<ProjectRow>
+      ipcRenderer.invoke(IPC.projectsArchive, id, archived) as Promise<ProjectRow>,
+    listAll: () => ipcRenderer.invoke(IPC.projectsListAll) as Promise<ProjectPickerRow[]>
   },
 
   tasks: {
@@ -61,6 +64,11 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  tags: {
+    list: () => ipcRenderer.invoke(IPC.tagsList) as Promise<TagRow[]>,
+    create: (name: string) => ipcRenderer.invoke(IPC.tagsCreate, name) as Promise<TagRow>
   },
 
   timer: {

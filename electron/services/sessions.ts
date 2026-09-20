@@ -1,8 +1,9 @@
 import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, tasks, workSessions } from '../db/schema';
+import { clients, projects, sessionTags, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { resolveRateForTask } from './rates';
+import { resolveRate } from './rates';
+import { replaceSessionTags, tagsBySession } from './tags';
 import { amountMinor, parseMinor } from '../../src/shared/money';
 import { elapsedMs, minutesFromMs } from '../../src/shared/timer-math';
 import type { SessionRow, SessionView, SessionInput } from '../../src/shared/ipc-api';
@@ -48,17 +49,35 @@ export function listSessions(fromMs: number, toMs: number): SessionView[] {
     })
     .from(workSessions)
     .leftJoin(tasks, eq(workSessions.taskId, tasks.id))
-    .leftJoin(projects, eq(tasks.projectId, projects.id))
+    // Проект берётся из самого отрезка, а не из его задачи: время можно
+    // учитывать на проект целиком, без задачи (БТ2.7).
+    .leftJoin(projects, eq(workSessions.projectId, projects.id))
     .leftJoin(clients, eq(projects.clientId, clients.id))
     .where(and(gte(workSessions.startedAt, fromMs), lte(workSessions.startedAt, toMs)))
     .orderBy(asc(workSessions.startedAt))
     .all();
 
-  return rows.map((row) => ({
-    ...(row.session as SessionRow),
+  return withTags(rows);
+}
+
+/** Теги подтягиваются одним запросом на весь список, а не по строке. */
+function withTags(
+  rows: {
+    session: unknown;
+    taskTitle: string | null;
+    projectName: string | null;
+    clientName: string | null;
+  }[]
+): SessionView[] {
+  const sessions = rows.map((row) => row.session as SessionRow);
+  const byId = tagsBySession(sessions.map((session) => session.id));
+
+  return rows.map((row, index) => ({
+    ...(sessions[index] as SessionRow),
     taskTitle: row.taskTitle,
     projectName: row.projectName,
-    clientName: row.clientName
+    clientName: row.clientName,
+    tags: byId.get((sessions[index] as SessionRow).id) ?? []
   }));
 }
 
@@ -74,17 +93,12 @@ export function listOpenSessions(): SessionView[] {
     })
     .from(workSessions)
     .leftJoin(tasks, eq(workSessions.taskId, tasks.id))
-    .leftJoin(projects, eq(tasks.projectId, projects.id))
+    .leftJoin(projects, eq(workSessions.projectId, projects.id))
     .leftJoin(clients, eq(projects.clientId, clients.id))
     .where(isNull(workSessions.endedAt))
     .all();
 
-  return rows.map((row) => ({
-    ...(row.session as SessionRow),
-    taskTitle: row.taskTitle,
-    projectName: row.projectName,
-    clientName: row.clientName
-  }));
+  return withTags(rows);
 }
 
 /** Общая часть ручного ввода и правки: пересчёт минут и стоимости. */
@@ -118,6 +132,31 @@ function computeAmounts(
   };
 }
 
+/**
+ * Проект отрезка.
+ *
+ * Если выбрана задача, проект берётся у неё: два источника правды разошлись
+ * бы при переносе задачи в другой проект. Без задачи проект указывается прямо
+ * — так время можно учитывать на проект целиком (БТ2.7).
+ */
+function resolveProjectId(taskId: string | null, projectId: string | null): string | null {
+  const db = openDatabase();
+
+  if (taskId !== null) {
+    const task = db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    if (!task) throw new Error('Задача не найдена');
+    return task.projectId;
+  }
+
+  if (projectId !== null) {
+    const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
+    if (!project) throw new Error('Проект не найден');
+    return project.id;
+  }
+
+  return null;
+}
+
 export function createManualSession(input: SessionInput): SessionRow {
   const db = openDatabase();
 
@@ -131,13 +170,8 @@ export function createManualSession(input: SessionInput): SessionRow {
     );
   }
 
-  const projectId =
-    input.taskId === null
-      ? null
-      : (db.select().from(tasks).where(eq(tasks.id, input.taskId)).get()?.projectId ?? null);
-  if (input.taskId !== null && projectId === null) throw new Error('Задача не найдена');
-
-  const rate = resolveRateForTask(input.taskId);
+  const projectId = resolveProjectId(input.taskId, input.projectId);
+  const rate = resolveRate(input.taskId, input.projectId);
   const computed = computeAmounts(input, rate);
   const now = Date.now();
 
@@ -167,7 +201,12 @@ export function createManualSession(input: SessionInput): SessionRow {
     createdAt: now
   };
 
-  db.insert(workSessions).values(row).run();
+  // Отрезок и его теги появляются вместе: половина записи не имеет смысла.
+  db.transaction((tx) => {
+    tx.insert(workSessions).values(row).run();
+    replaceSessionTags(tx, row.id, input.tagIds);
+  });
+
   return row as SessionRow;
 }
 
@@ -193,24 +232,26 @@ export function updateSession(id: string, input: SessionInput): SessionRow {
     throw new Error('Новые границы пересекаются с другим учтённым отрезком');
   }
 
-  const projectId =
-    input.taskId === null
-      ? null
-      : (db.select().from(tasks).where(eq(tasks.id, input.taskId)).get()?.projectId ?? null);
-  if (input.taskId !== null && projectId === null) throw new Error('Задача не найдена');
+  const projectId = resolveProjectId(input.taskId, input.projectId);
 
-  // Ставка перечитывается только если сменилась задача: иначе снимок,
-  // сделанный при закрытии сессии, должен остаться нетронутым (БП1).
-  const rate =
-    input.taskId === existing.taskId
-      ? {
-          rateMinorPerHour: existing.rateMinorPerHour,
-          source: existing.rateSource ?? 'none',
-          currency: existing.currency
-        }
-      : resolveRateForTask(input.taskId);
+  // Ставка перечитывается только если сменилась привязка — задача или
+  // проект. Иначе снимок, сделанный при закрытии сессии, должен остаться
+  // нетронутым (БП1): перенос отрезка по сетке не повод пересчитать деньги
+  // по нынешнему тарифу.
+  const sameTarget = input.taskId === existing.taskId && projectId === existing.projectId;
+  const rate = sameTarget
+    ? {
+        rateMinorPerHour: existing.rateMinorPerHour,
+        source: existing.rateSource ?? 'none',
+        currency: existing.currency
+      }
+    : resolveRate(input.taskId, input.projectId);
 
   const computed = computeAmounts(input, rate);
+
+  db.transaction((tx) => {
+    replaceSessionTags(tx, id, input.tagIds);
+  });
 
   db.update(workSessions)
     .set({
@@ -241,7 +282,11 @@ export function deleteSession(id: string): void {
   if (existing.state === 'invoiced') {
     throw new Error('Отрезок включён в выданный отчёт — удаление запрещено');
   }
-  db.delete(workSessions).where(eq(workSessions.id, id)).run();
+  db.transaction((tx) => {
+    // Связи с тегами ссылаются на отрезок, поэтому уходят первыми.
+    tx.delete(sessionTags).where(eq(sessionTags.sessionId, id)).run();
+    tx.delete(workSessions).where(eq(workSessions.id, id)).run();
+  });
 }
 
 /** Подтвердить отрезки: черновик → подтверждён (БП8 в части «в счёт только подтверждённое»). */
