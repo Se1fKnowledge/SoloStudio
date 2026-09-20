@@ -14,6 +14,10 @@ jobs:
   build:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      # Токен по умолчанию доступен только для чтения. Право записи нужно,
+      # чтобы по тегу выложить установщики в Releases.
+      contents: write
     strategy:
       # Падение сборки на одной ОС не должно скрывать результат на остальных.
       fail-fast: false
@@ -25,14 +29,21 @@ jobs:
           - os: macos-latest
             label: macOS
             pack: pack:mac
-          - os: ubuntu-latest
+          # Версия Ubuntu закреплена намеренно: ubuntu-latest переедет на Ubuntu 26
+          # в октябре 2026 года, а список системных библиотек Electron ниже
+          # подобран под 24.04. Переезжать будем осознанно, а не в тот день,
+          # когда GitHub переключит ярлык.
+          - os: ubuntu-24.04
             label: Linux
             pack: pack:linux
 
     steps:
-      - uses: actions/checkout@v4
+      # Полная история нужна по тегу: описание релиза берётся из сообщения тега.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -97,54 +108,50 @@ jobs:
       - name: Установщики
         run: npm run ${{ matrix.pack }}
 
-      - uses: actions/upload-artifact@v4
+      # Установщики уезжают прямо в Releases, минуя хранилище артефактов.
+      #
+      # Почему так. Место под артефакты заданий ограничено и общее на весь
+      # аккаунт; три установщика на каждый пуш выбирали его за несколько
+      # сборок, после чего выкладка падала с «Artifact storage quota has been
+      # hit» — именно это и случилось 20 сентября 2026 года. Файлы релиза в
+      # эту квоту не входят и живут постоянно, что нам и нужно: установщик
+      # каждого milestone должен оставаться доступным.
+      - name: Публикация установщиков в релиз
+        if: startsWith(github.ref, 'refs/tags/milestone-')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+
+          # Три задания идут одновременно: релиз заводит то, которое успело
+          # первым, остальные докладывают в него свои файлы.
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            git tag -l --format='%(contents)' "$tag" > release-notes.md
+            gh release create "$tag" \
+              --title "SoloStudio $tag" \
+              --notes-file release-notes.md \
+              --prerelease || true
+          fi
+
+          # Через -print0 и xargs, а не подстановкой: имя переносимой сборки
+          # содержит пробел («SoloStudio 0.3.1.exe»).
+          find release -maxdepth 2 -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) \
+            -print0 | xargs -0 gh release upload "$tag" --clobber
+
+      # Сборку без тега можно забрать артефактом, но только по прямому запуску
+      # рабочего потока (кнопка «Run workflow»). На обычных пушах артефакты не
+      # выкладываются: место под них ограничено, а проверка сборки и без того
+      # выполнена шагами выше.
+      - uses: actions/upload-artifact@v5
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: solostudio-${{ matrix.label }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
           path: |
             release/**/*.exe
             release/**/*.dmg
             release/**/*.AppImage
             release/**/*.deb
-
-  # Установщики каждого milestone должны оставаться доступными, а артефакты
-  # заданий живут ограниченное время. Поэтому по тегу milestone-* они
-  # выкладываются в Releases, где лежат постоянно.
-  release:
-    name: Публикация установщиков
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/milestone-')
-    runs-on: ubuntu-latest
-    permissions:
-      # Токен по умолчанию доступен только для чтения; для создания релиза
-      # нужно право записи, и оно выдаётся именно этому заданию, а не всему
-      # рабочему потоку.
-      contents: write
-
-    steps:
-      # Нужна полная история: описание релиза берётся из сообщения тега.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Собрать описание релиза из сообщения тега
-        run: git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > release-notes.md
-
-      - name: Создать релиз
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # mapfile, а не подстановка через пробел: имя переносимой сборки
-          # содержит пробел («SoloStudio 0.2.0.exe»).
-          mapfile -t files < <(find artifacts -type f)
-          echo "Файлов к публикации: ${#files[@]}"
-          gh release create "$GITHUB_REF_NAME" \
-            --title "SoloStudio $GITHUB_REF_NAME" \
-            --notes-file release-notes.md \
-            --prerelease \
-            "${files[@]}"
