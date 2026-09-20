@@ -9,7 +9,9 @@ import type {
   SessionInput,
   StartTimerInput,
   TaskInput,
-  TimerState
+  TimerState,
+  BoardFilter,
+  TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
 import {
@@ -24,6 +26,7 @@ import * as timer from './services/timer';
 import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from './services/scheduler';
 import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
+import * as board from './services/board';
 
 /**
  * Ключи запуска для самопроверок:
@@ -169,6 +172,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.boardList, (_event, filter: BoardFilter) => board.listBoard(filter));
+  ipcMain.handle(IPC.boardMove, (_event, id: string, status: TaskStatus, index: number) =>
+    board.moveTask(id, status, index)
+  );
+  ipcMain.handle(IPC.boardBillable, (_event, id: string, isBillable: boolean) =>
+    board.setTaskBillable(id, isBillable)
+  );
+  ipcMain.handle(IPC.boardTags, (_event, id: string, tagIds: string[]) =>
+    board.setTaskTags(id, tagIds)
+  );
 
   ipcMain.handle(IPC.tagsList, () => tags.listTags());
   ipcMain.handle(IPC.tagsCreate, (_event, name: string) => tags.createTag(name));

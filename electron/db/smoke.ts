@@ -15,6 +15,7 @@ import {
   updateSession
 } from '../services/sessions';
 import { createTag, tagsBySession } from '../services/tags';
+import { listBoard, moveTask, setTaskTags } from '../services/board';
 import { amountMinor } from '../../src/shared/money';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
@@ -100,9 +101,59 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         plannedTo: null
       });
 
+      // Доска (БТ1.12): три задачи, которые сейчас разложим по колонкам.
+      const first = catalog.createTask({
+        projectId: project.id,
+        title: 'Первая',
+        description: '',
+        status: 'todo',
+        priority: 'normal',
+        isBillable: true,
+        estimateMinutes: null,
+        fixedPrice: '',
+        plannedFrom: null,
+        plannedTo: null
+      });
+      const second = catalog.createTask({
+        projectId: project.id,
+        title: 'Вторая',
+        description: '',
+        status: 'todo',
+        priority: 'normal',
+        isBillable: true,
+        estimateMinutes: null,
+        fixedPrice: '',
+        plannedFrom: null,
+        plannedTo: null
+      });
+      const third = catalog.createTask({
+        projectId: project.id,
+        title: 'Третья',
+        description: '',
+        status: 'todo',
+        priority: 'normal',
+        isBillable: true,
+        estimateMinutes: null,
+        fixedPrice: '',
+        plannedFrom: null,
+        plannedTo: null
+      });
+
+      // «Третью» поднимаем в начало колонки, «Первую» уводим в работу.
+      moveTask(third.id, 'todo', 0);
+      moveTask(first.id, 'doing', 0);
+      setTaskTags(second.id, [createTag('срочное').id]);
+
       report.clientId = client.id;
       report.projectId = project.id;
       report.taskId = task.id;
+      report.boardOrderAfterMove = listBoard({
+        projectId: project.id,
+        tagId: null,
+        billableOnly: false
+      })
+        .filter((card) => card.status === 'todo')
+        .map((card) => card.title);
       // Проверяем, что суммы легли целыми копейками, а не как есть строкой.
       report.rateMinorPerHour = project.rateMinorPerHour;
       report.fixedFeeMinor = project.fixedFeeMinor;
@@ -116,6 +167,23 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       const projects = clients[0] ? catalog.listProjects(clients[0].id) : [];
       const tasks = projects[0] ? catalog.listTasks(projects[0].id) : [];
 
+      // Доска после перезапуска: порядок карточек хранится в базе, а не
+      // выводится из даты создания, поэтому обязан совпасть с тем, как его
+      // оставили (БТ1.12).
+      const board = listBoard({ projectId: null, tagId: null, billableOnly: false });
+      const todo = board.filter((card) => card.status === 'todo').map((card) => card.title);
+      const doing = board.filter((card) => card.status === 'doing').map((card) => card.title);
+      const tagged = board.find((card) => card.title === 'Вторая');
+      const byTag = listBoard({
+        projectId: null,
+        tagId: tagged?.tags[0]?.id ?? null,
+        billableOnly: false
+      });
+
+      report.boardAfterRestart = { todo, doing };
+      report.taggedTask = tagged?.tags.map((tag) => tag.name) ?? [];
+      report.filteredByTag = byTag.map((card) => card.title);
+
       report.clients = clients.length;
       report.projects = projects.length;
       report.tasks = tasks.length;
@@ -126,8 +194,17 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       report.ok =
         clients.length === 1 &&
         projects.length === 1 &&
-        tasks.length === 1 &&
-        projects[0]?.rateMinorPerHour === 250000;
+        // Четыре задачи: одна из проверки каталога и три с доски.
+        tasks.length === 4 &&
+        projects[0]?.rateMinorPerHour === 250000 &&
+        todo.length === 3 &&
+        todo[0] === 'Третья' &&
+        doing.length === 1 &&
+        doing[0] === 'Первая' &&
+        tagged?.tags.length === 1 &&
+        tagged.tags[0]?.name === 'срочное' &&
+        byTag.length === 1 &&
+        byTag[0]?.title === 'Вторая';
     }
   } catch (error) {
     report.ok = false;
@@ -633,6 +710,30 @@ export async function runRendererSmokeTest(
     report.bridgeMissingScreen = probe.bridgeMissingScreen;
     report.consoleErrors = consoleErrors;
 
+    // Доска на своей вкладке: проба нажимает её, как это сделал бы человек.
+    const boardProbe = (await window.webContents.executeJavaScript(
+      `(async () => {
+        const tab = Array.from(document.querySelectorAll('button')).find(
+          (b) => b.textContent.trim() === 'Доска'
+        );
+        if (!tab) return { opened: false, columns: [] };
+        tab.click();
+        await new Promise((r) => setTimeout(r, 600));
+        const text = document.body.innerText;
+        return {
+          opened: true,
+          columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
+            text.includes(c)
+          ),
+          filters: ['все проекты', 'все теги', 'только оплачиваемые'].filter((f) =>
+            text.includes(f)
+          )
+        };
+      })()`
+    )) as { opened: boolean; columns: string[]; filters: string[] };
+
+    report.board = boardProbe;
+
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась
     // или что блоки легли мимо делений. Делается по требованию, ключом
     // --smoke-shot, и в обычном прогоне самопроверки не участвует.
@@ -649,6 +750,9 @@ export async function runRendererSmokeTest(
       probe.tabs.length === 3 &&
       probe.counter &&
       probe.misplacedBlocks === 0 &&
+      boardProbe.opened &&
+      boardProbe.columns.length === 4 &&
+      boardProbe.filters.length === 3 &&
       probe.weekColumns.length === 7 &&
       probe.stepButtons.length === 4 &&
       probe.hourRuler &&

@@ -7,7 +7,7 @@ import { plainButton, smallButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
-import { TagDots } from './TagPicker';
+import { TagDots } from '../tags/TagPicker';
 
 /** Учтённые отрезки за день: итоги, правка, подтверждение. */
 export function SessionsToday(): ReactElement {

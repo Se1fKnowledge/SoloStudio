@@ -147,6 +147,24 @@ export interface TaskPickerRow {
   clientName: string;
 }
 
+// ─────────────────────────────────────────────── канбан-доска
+
+/** Карточка доски: задача с контекстом, тегами и фактом по времени. */
+export interface BoardCard extends TaskRow {
+  projectName: string;
+  clientName: string;
+  currency: string;
+  tags: TagRow[];
+  /** Сколько минут уже учтено по этой задаче. */
+  loggedMinutes: number;
+}
+
+export interface BoardFilter {
+  projectId: string | null;
+  tagId: string | null;
+  billableOnly: boolean;
+}
+
 // ─────────────────────────────────────────────── таймер и учтённое время
 
 export interface SessionRow {
@@ -268,6 +286,13 @@ export interface SoloStudioApi {
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
   };
+  board: {
+    list(filter: BoardFilter): Promise<BoardCard[]>;
+    /** Перенести задачу в колонку `status` на место `index`. */
+    move(id: string, status: TaskStatus, index: number): Promise<void>;
+    setBillable(id: string, isBillable: boolean): Promise<TaskRow>;
+    setTags(id: string, tagIds: string[]): Promise<void>;
+  };
   tags: {
     list(): Promise<TagRow[]>;
     /** Заводит тег или отдаёт существующий с тем же именем. */
@@ -317,6 +342,10 @@ export const IPC = {
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
+  boardList: 'board:list',
+  boardMove: 'board:move',
+  boardBillable: 'board:billable',
+  boardTags: 'board:tags',
   tagsList: 'tags:list',
   tagsCreate: 'tags:create',
 

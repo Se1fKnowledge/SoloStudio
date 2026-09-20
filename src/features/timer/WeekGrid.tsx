@@ -37,7 +37,7 @@ import { smallButton } from '@shared/ui/Field';
 import type { SessionInput, SessionView } from '@shared/ipc-api';
 import { stepOf, useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
-import { TagDots } from './TagPicker';
+import { TagDots } from '../tags/TagPicker';
 
 /** Сколько точек указатель должен пройти, чтобы это считалось перетаскиванием. */
 const DRAG_THRESHOLD = 4;

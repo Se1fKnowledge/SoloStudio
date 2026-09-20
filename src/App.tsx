@@ -3,19 +3,21 @@ import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { TimerPage } from './features/timer/TimerPage';
+import { BoardPage } from './features/board/BoardPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M2: ядро таймера.
+ * Milestone M4: канбан-доска.
  *
- * Экраны: учёт времени (сетка недели и список за день), справочник клиентов
- * и задач, настройки. Канбан-доска, диаграмма Ганта, финансовый дашборд и
- * отчёты клиенту приходят на M4–M8.
+ * Экраны: учёт времени (сетка недели и список за день), канбан-доска,
+ * справочник клиентов и задач, настройки. Диаграмма Ганта, финансовый
+ * дашборд и отчёты клиенту приходят на M5–M8.
  */
-type Tab = 'timer' | 'catalog' | 'settings';
+type Tab = 'timer' | 'board' | 'catalog' | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
+  { id: 'board', label: 'Доска' },
   { id: 'catalog', label: 'Клиенты и задачи' },
   { id: 'settings', label: 'Настройки' }
 ];
@@ -76,6 +78,7 @@ export function App(): ReactElement {
       </header>
 
       {tab === 'timer' && <TimerPage />}
+      {tab === 'board' && <BoardPage />}
       {tab === 'catalog' && <CatalogPage />}
       {tab === 'settings' && <SettingsPanel />}
     </div>

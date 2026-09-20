@@ -1,6 +1,6 @@
 import { asc, eq, inArray } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { sessionTags, tags } from '../db/schema';
+import { sessionTags, taskTags, tags } from '../db/schema';
 import { newId } from './ids';
 import type { TagRow } from '../../src/shared/ipc-api';
 
@@ -96,4 +96,31 @@ export function replaceSessionTags(
   for (const tagId of unique) {
     tx.insert(sessionTags).values({ sessionId, tagId }).run();
   }
+}
+
+/** Теги задач: доска читает их пачкой на все карточки сразу. */
+export function tagsByTask(taskIds: string[]): Map<string, TagRow[]> {
+  const result = new Map<string, TagRow[]>();
+  if (taskIds.length === 0) return result;
+
+  const db = openDatabase();
+  const rows = db
+    .select({
+      taskId: taskTags.taskId,
+      id: tags.id,
+      name: tags.name,
+      colour: tags.colour
+    })
+    .from(taskTags)
+    .innerJoin(tags, eq(taskTags.tagId, tags.id))
+    .where(inArray(taskTags.taskId, taskIds))
+    .orderBy(asc(tags.name))
+    .all();
+
+  for (const row of rows) {
+    const list = result.get(row.taskId) ?? [];
+    list.push({ id: row.id, name: row.name, colour: row.colour });
+    result.set(row.taskId, list);
+  }
+  return result;
 }

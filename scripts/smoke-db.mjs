@@ -237,8 +237,12 @@ const read = runApp(
 );
 printReport(read);
 
-if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 1) {
+// Одна задача из проверки каталога и три с доски.
+if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 4) {
   fail('Фаза 2: после перезапуска данные не совпали с ожидаемыми.');
+}
+if (read.boardAfterRestart?.todo?.[0] !== 'Третья' || read.boardAfterRestart?.doing?.[0] !== 'Первая') {
+  fail('Фаза 2: порядок карточек на доске не пережил перезапуск.');
 }
 
 console.log('\n  Фаза 3: сценарий DoD для M2 — таймер переживает перезапуск');

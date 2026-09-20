@@ -14,12 +14,15 @@ import {
   type SoloStudioApi,
   type StartTimerInput,
   type TaskInput,
-  type ProjectPickerRow,
+  BoardCard,
+  BoardFilter,
+  ProjectPickerRow,
   type TagRow,
   type TaskPickerRow,
   type TaskRow,
   type TimerEvent,
-  type TimerState
+  type TimerState,
+  type TaskStatus
 } from '../src/shared/ipc-api';
 
 /**
@@ -64,6 +67,16 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  board: {
+    list: (filter: BoardFilter) => ipcRenderer.invoke(IPC.boardList, filter) as Promise<BoardCard[]>,
+    move: (id: string, status: TaskStatus, index: number) =>
+      ipcRenderer.invoke(IPC.boardMove, id, status, index) as Promise<void>,
+    setBillable: (id: string, isBillable: boolean) =>
+      ipcRenderer.invoke(IPC.boardBillable, id, isBillable) as Promise<TaskRow>,
+    setTags: (id: string, tagIds: string[]) =>
+      ipcRenderer.invoke(IPC.boardTags, id, tagIds) as Promise<void>
   },
 
   tags: {

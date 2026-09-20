@@ -7,7 +7,7 @@ import { toInputValue } from '@shared/money';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { NO_TARGET, TargetPicker, type Target } from './TargetPicker';
-import { TagPicker } from './TagPicker';
+import { TagPicker } from '../tags/TagPicker';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
