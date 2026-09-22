@@ -13,11 +13,14 @@ import {
   type EarningSlice,
   type Period,
   type ProjectCard,
-  type ProjectDetail
+  type ProjectDetail,
+  type ProjectRateRow
 } from '@shared/ipc-api';
 import { BoardPage } from '../board/BoardPage';
 import { PlanPage } from '../plan/PlanPage';
 import { ProjectForm, TaskForm } from '../catalog/forms';
+import { RateChangeDialog } from './RateChangeDialog';
+import { useToday } from '@/clock';
 
 /**
  * Проекты: список со сводкой и карточка проекта.
@@ -173,15 +176,20 @@ function ProjectCardView({
   const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [editing, setEditing] = useState(false);
   const [taskForm, setTaskForm] = useState<ProjectDetail['tasks'][number] | null>(null);
+  const [rateForm, setRateForm] = useState(false);
+  const [history, setHistory] = useState<ProjectRateRow[]>([]);
+  const today = useToday();
 
   function reload(): void {
     void Promise.all([
       api().overview.project(id, period),
-      api().overview.earningsByTask(id, period)
+      api().overview.earningsByTask(id, period),
+      api().billing.rateHistory(id)
     ])
-      .then(([row, earnings]) => {
+      .then(([row, earnings, rates]) => {
         setDetail(row);
         setSlices(earnings);
+        setHistory(rates);
       })
       .catch(() => setDetail(null));
   }
@@ -226,6 +234,9 @@ function ProjectCardView({
             }}
           >
             {detail.completedAt === null ? 'завершить' : 'вернуть в работу'}
+          </button>
+          <button className={smallButton} onClick={() => setRateForm(true)}>
+            сменить тариф
           </button>
           <button className={plainButton} onClick={() => setEditing(true)}>
             править
@@ -272,6 +283,7 @@ function ProjectCardView({
           </section>
 
           <TaskTable detail={detail} onOpen={setTaskForm} />
+          <RateHistory rows={history} currency={detail.currency} />
         </div>
       )}
 
@@ -347,6 +359,17 @@ function ProjectCardView({
         />
       )}
 
+      {rateForm && (
+        <RateChangeDialog
+          project={detail}
+          today={today}
+          onClose={() => {
+            setRateForm(false);
+            reload();
+          }}
+        />
+      )}
+
       {taskForm !== null && (
         <TaskForm
           projectId={detail.id}
@@ -358,6 +381,38 @@ function ProjectCardView({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * История ставок проекта (БП1).
+ *
+ * Нужна ровно затем, чтобы через полгода было видно, почему сентябрьские
+ * часы стоят иначе, чем октябрьские.
+ */
+function RateHistory({
+  rows,
+  currency
+}: {
+  rows: ProjectRateRow[];
+  currency: string;
+}): ReactElement | null {
+  if (rows.length === 0) return null;
+
+  return (
+    <section className="rounded-app border border-line bg-surface">
+      <header className="border-b border-line px-4 py-2 text-xs text-ink-3">история ставок</header>
+      {rows.map((row) => (
+        <div
+          key={row.id}
+          className="flex items-baseline gap-3 border-b border-line px-4 py-2 text-sm last:border-b-0"
+        >
+          <span className="w-28 text-ink-2">с {row.effectiveFrom}</span>
+          <span className="font-mono">{formatMinor(row.rateMinorPerHour, currency)}/ч</span>
+          {row.note !== '' && <span className="text-xs text-ink-3">{row.note}</span>}
+        </div>
+      ))}
+    </section>
   );
 }
 

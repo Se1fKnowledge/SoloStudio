@@ -20,6 +20,9 @@ import {
   ClientDetail,
   EarningSlice,
   Period,
+  ProjectRateRow,
+  RateChangeInput,
+  RateChangePreview,
   PlanFilter,
   ProjectCard,
   ProjectDetail,
@@ -76,6 +79,15 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  billing: {
+    previewRateChange: (input: RateChangeInput) =>
+      ipcRenderer.invoke(IPC.billingPreviewRate, input) as Promise<RateChangePreview>,
+    applyRateChange: (input: RateChangeInput) =>
+      ipcRenderer.invoke(IPC.billingApplyRate, input) as Promise<RateChangePreview>,
+    rateHistory: (projectId: string) =>
+      ipcRenderer.invoke(IPC.billingRateHistory, projectId) as Promise<ProjectRateRow[]>
   },
 
   overview: {

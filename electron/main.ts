@@ -13,6 +13,7 @@ import type {
   BoardFilter,
   PlanFilter,
   Period,
+  RateChangeInput,
   TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
@@ -31,6 +32,7 @@ import * as tags from './services/tags';
 import * as board from './services/board';
 import * as plan from './services/plan';
 import * as overview from './services/overview';
+import * as billing from './services/billing';
 
 /**
  * Ключи запуска для самопроверок:
@@ -179,6 +181,16 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.billingPreviewRate, (_event, input: RateChangeInput) =>
+    billing.previewRateChange(input)
+  );
+  ipcMain.handle(IPC.billingApplyRate, (_event, input: RateChangeInput) =>
+    billing.applyRateChange(input)
+  );
+  ipcMain.handle(IPC.billingRateHistory, (_event, projectId: string) =>
+    billing.listRateHistory(projectId)
+  );
 
   ipcMain.handle(IPC.overviewClients, (_event, period: Period) =>
     overview.listClientCards(period)

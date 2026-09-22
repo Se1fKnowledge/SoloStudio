@@ -156,6 +156,58 @@ export interface TaskPickerRow {
   clientName: string;
 }
 
+// ─────────────────────────────────────────────── тарифы и пересчёт (БП1, БТ1.7)
+
+/** Запись в истории ставок проекта. */
+export interface ProjectRateRow {
+  id: string;
+  projectId: string;
+  rateMinorPerHour: number;
+  effectiveFrom: string;
+  note: string;
+  createdAt: number;
+}
+
+/**
+ * Что пересчитывать при смене тарифа.
+ *
+ * `all` — весь проект, `period` — выбранный отрезок дат, `forward` — только
+ * с даты изменения и дальше. Ровно эти три варианта названы в БП1.
+ */
+export type RateScope = 'all' | 'period' | 'forward';
+
+export const RATE_SCOPE_RU: Record<RateScope, string> = {
+  all: 'весь проект',
+  period: 'выбранный период',
+  forward: 'только с даты изменения'
+};
+
+export interface RateChangeInput {
+  projectId: string;
+  /** Новая ставка так, как её ввёл человек. */
+  rate: string;
+  /** С какой даты действует новый тариф, «ГГГГ-ММ-ДД». */
+  effectiveFrom: string;
+  scope: RateScope;
+  from: string | null;
+  to: string | null;
+  note: string;
+}
+
+/** Что изменится при смене тарифа — показывается до применения. */
+export interface RateChangePreview {
+  rateMinorPerHour: number;
+  currency: string;
+  currentRateMinorPerHour: number | null;
+  sessions: number;
+  minutes: number;
+  beforeMinor: number;
+  afterMinor: number;
+  /** Отрезки, которые не трогаем: они в выданном отчёте или со своей суммой. */
+  skippedInvoiced: number;
+  skippedManual: number;
+}
+
 // ─────────────────────────────────────────────── сводки по клиентам и проектам
 
 /** За какой срок считать итоги. */
@@ -400,6 +452,12 @@ export interface SoloStudioApi {
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
   };
+  billing: {
+    /** Что изменится, если сменить тариф. Ничего не пишет. */
+    previewRateChange(input: RateChangeInput): Promise<RateChangePreview>;
+    applyRateChange(input: RateChangeInput): Promise<RateChangePreview>;
+    rateHistory(projectId: string): Promise<ProjectRateRow[]>;
+  };
   overview: {
     clients(period: Period): Promise<ClientCard[]>;
     client(id: string, period: Period): Promise<ClientDetail>;
@@ -471,6 +529,9 @@ export const IPC = {
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
+  billingPreviewRate: 'billing:preview-rate',
+  billingApplyRate: 'billing:apply-rate',
+  billingRateHistory: 'billing:rate-history',
   overviewClients: 'overview:clients',
   overviewClient: 'overview:client',
   overviewEarningsByClient: 'overview:earnings-by-client',

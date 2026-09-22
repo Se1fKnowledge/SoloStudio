@@ -228,6 +228,13 @@ const written = runApp(
   'фаза 2, запись'
 );
 
+// Пересчёт тарифа проверяется в первом запуске: во втором его уже не видно,
+// а в журнале сборки результат M6 должен быть виден.
+if (written.rateChange !== undefined) {
+  console.log('    смена тарифа (БП1):');
+  printReport(written.rateChange);
+}
+
 console.log('    запуск 2 — читаю их в новом процессе');
 const read = runApp(
   executable,

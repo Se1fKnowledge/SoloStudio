@@ -17,6 +17,7 @@ import {
 import { createTag, tagsBySession } from '../services/tags';
 import { listBoard, moveTask, setTaskTags } from '../services/board';
 import { listPlan, setTaskPlan } from '../services/plan';
+import { applyRateChange, listRateHistory, previewRateChange } from '../services/billing';
 import {
   clientDetail,
   listClientCards,
@@ -67,6 +68,136 @@ interface SmokeReport {
  * не содержимое памяти. Чтобы не касаться рабочих данных, скрипт запускает
  * приложение с ключом --user-data-dir, указывающим на временную папку.
  */
+
+/**
+ * Смена тарифа по БП1 — отдельной функцией, чтобы фаза каталога не разбухла.
+ *
+ * Проверяется то, ради чего правило и написано: старая работа не дорожает
+ * сама собой. Три охвата дают три разных ответа на один и тот же вопрос
+ * «сколько теперь стоит сделанное», и ни один из них не трогает отрезки,
+ * попавшие в выданный отчёт или посчитанные человеком вручную.
+ */
+function rateChangeChecks(projectId: string, taskId: string): Record<string, unknown> {
+  const result: Record<string, unknown> = { ok: false };
+  const db = openDatabase();
+
+  const day = (shift: number): number => startOfDay(addDays(dayKey(Date.now()), shift));
+
+  // Три часа работы: позавчера, вчера и сегодня, все по ставке 2500 ₽/ч.
+  const older = createManualSession({
+    taskId,
+    projectId: null,
+    isBillable: true,
+    note: 'позавчера',
+    startedAt: day(-2) + 10 * 60 * 60_000,
+    endedAt: day(-2) + 11 * 60 * 60_000,
+    amount: '',
+    tagIds: []
+  });
+  const middle = createManualSession({
+    taskId,
+    projectId: null,
+    isBillable: true,
+    note: 'вчера',
+    startedAt: day(-1) + 10 * 60 * 60_000,
+    endedAt: day(-1) + 11 * 60 * 60_000,
+    amount: '',
+    tagIds: []
+  });
+  const manual = createManualSession({
+    taskId,
+    projectId: null,
+    isBillable: true,
+    note: 'со своей ценой',
+    startedAt: day(-1) + 12 * 60 * 60_000,
+    endedAt: day(-1) + 13 * 60 * 60_000,
+    amount: '999',
+    tagIds: []
+  });
+
+  result.startAmounts = [older.amountMinor, middle.amountMinor, manual.amountMinor];
+
+  // Отрезок в выданном отчёте: его не трогает никакой пересчёт (допущение А7).
+  db.update(workSessions).set({ state: 'invoiced' }).where(eq(workSessions.id, older.id)).run();
+
+  const base = {
+    projectId,
+    rate: '5000',
+    effectiveFrom: dayKey(day(-1)),
+    from: null,
+    to: null,
+    note: 'подняли ставку'
+  };
+
+  // 1. Только с даты изменения: позавчерашний час остаётся по старой цене.
+  const forward = applyRateChange({ ...base, scope: 'forward' as const });
+  result.forward = {
+    sessions: forward.sessions,
+    before: forward.beforeMinor,
+    after: forward.afterMinor,
+    skippedInvoiced: forward.skippedInvoiced,
+    skippedManual: forward.skippedManual
+  };
+
+  const afterForward = [older.id, middle.id, manual.id].map(
+    (id) => db.select().from(workSessions).where(eq(workSessions.id, id)).get()?.amountMinor ?? -1
+  );
+  result.afterForward = afterForward;
+
+  // 2. Весь проект: теперь и позавчерашний? Нет — он в отчёте, его не трогаем.
+  const all = applyRateChange({ ...base, rate: '1000', scope: 'all' as const });
+  const afterAll = [older.id, middle.id, manual.id].map(
+    (id) => db.select().from(workSessions).where(eq(workSessions.id, id)).get()?.amountMinor ?? -1
+  );
+  result.all = { sessions: all.sessions, skippedInvoiced: all.skippedInvoiced };
+  result.afterAll = afterAll;
+
+  // 3. Предварительный показ ничего не меняет.
+  const before = db.select().from(workSessions).where(eq(workSessions.id, middle.id)).get();
+  previewRateChange({ ...base, rate: '9999', scope: 'all' as const });
+  const untouched =
+    db.select().from(workSessions).where(eq(workSessions.id, middle.id)).get()?.amountMinor ===
+    before?.amountMinor;
+  result.previewIsSafe = untouched;
+
+  // 4. Период требует обеих дат.
+  let periodNeedsDates = false;
+  try {
+    previewRateChange({ ...base, scope: 'period' as const });
+  } catch {
+    periodNeedsDates = true;
+  }
+  result.periodNeedsDates = periodNeedsDates;
+
+  result.history = listRateHistory(projectId).map((row) => row.rateMinorPerHour);
+
+  result.ok =
+    older.amountMinor === 250000 &&
+    middle.amountMinor === 250000 &&
+    manual.amountMinor === 99900 &&
+    // «С даты изменения» захватывает вчерашний час и двухчасовой отрезок,
+    // заведённый сегодня для сводок. Позавчерашний в диапазон не попадает
+    // вовсе, поэтому он не «пропущен», а просто вне охвата; ручной пропущен.
+    forward.sessions === 2 &&
+    forward.skippedInvoiced === 0 &&
+    forward.skippedManual === 1 &&
+    afterForward[0] === 250000 &&
+    afterForward[1] === 500000 &&
+    afterForward[2] === 99900 &&
+    // «Весь проект» видит и позавчерашний — и именно его пропускает как
+    // попавший в выданный отчёт.
+    all.sessions === 2 &&
+    all.skippedInvoiced === 1 &&
+    afterAll[0] === 250000 &&
+    afterAll[1] === 100000 &&
+    afterAll[2] === 99900 &&
+    untouched &&
+    periodNeedsDates &&
+    (result.history as number[]).length === 2;
+
+  return result;
+}
+
 export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read'): boolean {
   const report: Record<string, unknown> = {
     ok: false,
@@ -173,6 +304,10 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         tagIds: []
       });
 
+      // Смена тарифа и историческая стоимость (БП1, БТ1.7).
+      const rateChange = rateChangeChecks(project.id, task.id);
+      report.rateChange = rateChange;
+
       // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
@@ -206,7 +341,11 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       report.ok =
         project.rateMinorPerHour === 250000 &&
         project.fixedFeeMinor === 3000000 &&
-        task.fixedPriceMinor === 500000;
+        task.fixedPriceMinor === 500000 &&
+        // Смена тарифа (БП1) и отказы неверного плана (БТ1.13).
+        rateChange.ok === true &&
+        badRangeRejected &&
+        halfPlanRejected;
     } else {
       const clients = catalog.listClients();
       const projects = clients[0] ? catalog.listProjects(clients[0].id) : [];
@@ -284,7 +423,9 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         projects.length === 1 &&
         // Четыре задачи: одна из проверки каталога и три с доски.
         tasks.length === 4 &&
-        projects[0]?.rateMinorPerHour === 250000 &&
+        // Ставка проекта — 1000 ₽/ч: столько осталось после проверок смены
+        // тарифа в фазе записи. Снимок в 2500 ₽/ч там же и проверяется.
+        projects[0]?.rateMinorPerHour === 100000 &&
         todo.length === 3 &&
         todo[0] === 'Третья' &&
         doing.length === 1 &&
@@ -300,8 +441,11 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         sessionsOfPlanned.length === 0 &&
         clientCards.length === 1 &&
         card?.projectsCount === 1 &&
-        card.minutes === 120 &&
-        card.amountMinor === 500000 &&
+        // Пять часов работы: два для сводки и три из проверок тарифа.
+        card.minutes === 300 &&
+        // 2 500,00 ₽ отчётного часа + 1 000,00 ₽ пересчитанного +
+        // 999,00 ₽ с ручной ценой + 2 000,00 ₽ двухчасового после пересчёта.
+        card.amountMinor === 649900 &&
         (detail?.avatar ?? '').startsWith('data:image/png') &&
         detail?.links.split('\n').length === 2 &&
         detail.tags[0]?.name === 'постоянный' &&
