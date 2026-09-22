@@ -1,0 +1,492 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement
+} from 'react';
+import { api } from '@/api';
+import { useToday } from '@/clock';
+import { addDays, shortDay, startOfDay, startOfWeek, weekdayShort } from '@shared/dates';
+import { formatMinutes } from '@shared/timer-math';
+import { smallButton } from '@shared/ui/Field';
+import { TASK_STATUS_RU, type PlanRow, type ProjectPickerRow } from '@shared/ipc-api';
+import { usePlan, weeksOf } from '../../store/plan';
+import { TagDots } from '../tags/TagPicker';
+import { TaskForm } from '../catalog/forms';
+
+/** Ширина дня на шкале в точках. */
+const DAY_WIDTH = 40;
+/** Сколько точек указатель должен пройти, чтобы это считалось переносом. */
+const DRAG_THRESHOLD = 4;
+const RANGES = [2, 4, 8];
+
+/**
+ * Таймлайн планирования, он же диаграмма Ганта (БТ1.13).
+ *
+ * Спецификация прямо называет его независимым: он нужен, «чтобы себе
+ * примерно спланировать, что и в какой день будет делаться». Поэтому здесь
+ * нет ни одной рабочей сессии — ни фактических часов, ни денег. План живёт
+ * своей жизнью, а сравнивать намеченное со сделанным будет отчёт.
+ *
+ * Задача ставится на шкалу протяжкой по её строке, двигается перетаскиванием
+ * и растягивается за края. Границы плана — целые дни, включительно с обеих
+ * сторон: «делаю это во вторник» — это один день, а не ноль.
+ */
+export function PlanPage(): ReactElement {
+  const { rows, filter, settings, from, busy, error, load, setFilter, setFrom, setWeeks, setPlan, dismissError } =
+    usePlan();
+
+  const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [editing, setEditing] = useState<PlanRow | null>(null);
+
+  const lanes = useRef(new Map<string, HTMLDivElement>());
+  const today = useToday();
+  const weeks = weeksOf(settings);
+  const days = Array.from({ length: weeks * 7 }, (_, index) => addDays(from, index));
+
+  useEffect(() => {
+    void load();
+    void api()
+      .projects.listAll()
+      .then(setProjects)
+      .catch(() => setProjects([]));
+    // Один раз при появлении экрана: дальше список обновляют сами операции.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Какой день шкалы под указателем. */
+  function dayAt(taskId: string, clientX: number): string {
+    const lane = lanes.current.get(taskId);
+    if (lane === undefined) return from;
+    const rect = lane.getBoundingClientRect();
+    const index = Math.floor((clientX - rect.left) / DAY_WIDTH);
+    return addDays(from, Math.max(0, Math.min(days.length - 1, index)));
+  }
+
+  function onPointerMove(event: ReactPointerEvent<HTMLElement>): void {
+    if (drag === null) return;
+    const moved = Math.abs(event.clientX - drag.originX) + Math.abs(event.clientY - drag.originY);
+    const day = dayAt(drag.row.id, event.clientX);
+
+    if (drag.kind === 'create') {
+      setDrag({ ...drag, to: day, moved });
+      return;
+    }
+    if (drag.kind === 'move') {
+      // Двигаем целиком: длительность плана при переносе не меняется.
+      const shift = daysBetween(drag.grabbedDay, day);
+      setDrag({ ...drag, shift, moved });
+      return;
+    }
+    if (drag.edge === 'start') {
+      setDrag({ ...drag, from: day > drag.to ? drag.to : day, moved });
+    } else {
+      setDrag({ ...drag, to: day < drag.from ? drag.from : day, moved });
+    }
+  }
+
+  function onPointerUp(): void {
+    if (drag === null) return;
+    const finished = drag;
+    setDrag(null);
+
+    if (finished.kind === 'move' && finished.moved < DRAG_THRESHOLD) {
+      setEditing(finished.row);
+      return;
+    }
+
+    if (finished.kind === 'create') {
+      const [start, end] = order(finished.from, finished.to);
+      void setPlan(finished.row.id, start, end);
+      return;
+    }
+
+    if (finished.kind === 'move') {
+      if (finished.shift === 0) return;
+      void setPlan(
+        finished.row.id,
+        addDays(finished.from, finished.shift),
+        addDays(finished.to, finished.shift)
+      );
+      return;
+    }
+
+    void setPlan(finished.row.id, finished.from, finished.to);
+  }
+
+  // Заголовок группы ставится перед первой задачей проекта. Считаем это
+  // заранее, как данные: менять переменную по ходу отрисовки нельзя — при
+  // повторном проходе она уже не та.
+  const items = rows.map((row, index) => {
+    const group = `${row.clientName} · ${row.projectName}`;
+    const previous = rows[index - 1];
+    const same =
+      previous !== undefined && `${previous.clientName} · ${previous.projectName}` === group;
+    return { row, header: same ? null : group };
+  });
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-4"
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+    >
+      {error !== null && (
+        <div className="flex items-start gap-3 rounded-app border border-line bg-danger/10 px-4 py-3 text-sm">
+          <span className="flex-1 text-danger">{error}</span>
+          <button className={smallButton} onClick={dismissError}>
+            скрыть
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <select
+          className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+          value={filter.projectId ?? ''}
+          onChange={(event) =>
+            void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
+          }
+        >
+          <option value="">все проекты</option>
+          {projects.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.clientName} · {project.name}
+            </option>
+          ))}
+        </select>
+
+        <label className="flex items-center gap-2 text-sm text-ink-2">
+          <input
+            type="checkbox"
+            checked={filter.includeDone}
+            onChange={(event) => void setFilter({ includeDone: event.target.checked })}
+          />
+          показывать готовые
+        </label>
+
+        <div className="ml-auto flex items-center gap-2">
+          <button className={smallButton} onClick={() => setFrom(addDays(from, -7))}>
+            ← неделя
+          </button>
+          {from !== startOfWeek(today) && (
+            <button className={smallButton} onClick={() => setFrom(startOfWeek(today))}>
+              к текущей
+            </button>
+          )}
+          <button className={smallButton} onClick={() => setFrom(addDays(from, 7))}>
+            неделя →
+          </button>
+
+          <span className="ml-2 text-xs text-ink-3">показывать</span>
+          {RANGES.map((value) => (
+            <button
+              key={value}
+              onClick={() => void setWeeks(value)}
+              className={`rounded px-2 py-1 text-xs ${
+                weeks === value
+                  ? 'bg-accent font-medium text-accent-ink'
+                  : 'border border-line text-ink-2 hover:bg-surface-2'
+              }`}
+            >
+              {value} нед.
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <section className="min-h-0 flex-1 overflow-auto rounded-app border border-line bg-surface">
+        <div style={{ width: 224 + days.length * DAY_WIDTH }}>
+          {/* Шапка со днями: липкая и сверху, и слева, иначе при прокрутке
+              к декабрю непонятно, чья это строка. */}
+          <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
+            <div className="sticky left-0 z-40 w-56 shrink-0 border-r border-line bg-surface px-3 py-2 text-xs text-ink-3">
+              задача
+            </div>
+            {days.map((day) => (
+              <div
+                key={day}
+                className={`shrink-0 border-r border-line py-1 text-center text-[11px] ${
+                  day === today ? 'bg-accent/10 font-medium text-accent' : 'text-ink-3'
+                } ${isWeekend(day) ? 'bg-surface-2' : ''}`}
+                style={{ width: DAY_WIDTH }}
+              >
+                <div>{weekdayShort(day)}</div>
+                <div>{shortDay(day)}</div>
+              </div>
+            ))}
+          </div>
+
+          {rows.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-ink-3">
+              Задач нет. Заведите их на доске или в справочнике — здесь они расставляются по дням.
+            </p>
+          )}
+
+          {items.map(({ row, header }) => {
+            return (
+              <div key={row.id}>
+                {header !== null && (
+                  <div className="sticky left-0 z-20 border-b border-line bg-surface-2 px-3 py-1 text-xs font-medium text-ink-2">
+                    {header}
+                  </div>
+                )}
+
+                <div className="flex border-b border-line last:border-b-0 hover:bg-surface-2/40">
+                  <div className="sticky left-0 z-20 w-56 shrink-0 border-r border-line bg-surface px-3 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <TagDots tags={row.tags} />
+                      <span className="min-w-0 flex-1 truncate text-sm">{row.title}</span>
+                    </div>
+                    <div className="text-[11px] text-ink-3">
+                      {TASK_STATUS_RU[row.status]}
+                      {row.estimateMinutes !== null && ` · ${formatMinutes(row.estimateMinutes)}`}
+                    </div>
+                  </div>
+
+                  <div
+                    ref={(element) => {
+                      if (element === null) lanes.current.delete(row.id);
+                      else lanes.current.set(row.id, element);
+                    }}
+                    className="relative"
+                    style={{ width: days.length * DAY_WIDTH, height: 48 }}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      const day = dayAt(row.id, event.clientX);
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      setDrag({
+                        kind: 'create',
+                        row,
+                        from: day,
+                        to: day,
+                        originX: event.clientX,
+                        originY: event.clientY,
+                        moved: 0
+                      });
+                    }}
+                  >
+                    {/* Разлиновка по дням и выходным. */}
+                    {days.map((day, index) => (
+                      <div
+                        key={day}
+                        className={`absolute inset-y-0 border-r border-line ${
+                          isWeekend(day) ? 'bg-surface-2/60' : ''
+                        } ${day === today ? 'bg-accent/5' : ''}`}
+                        style={{ left: index * DAY_WIDTH, width: DAY_WIDTH }}
+                      />
+                    ))}
+
+                    <Bar
+                      row={row}
+                      days={days}
+                      drag={drag}
+                      onGrab={(event, edge) => {
+                        event.stopPropagation();
+                        if (event.button !== 0) return;
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        const planFrom = row.plannedFrom ?? from;
+                        const planTo = row.plannedTo ?? from;
+                        setDrag(
+                          edge === null
+                            ? {
+                                kind: 'move',
+                                row,
+                                from: planFrom,
+                                to: planTo,
+                                grabbedDay: dayAt(row.id, event.clientX),
+                                shift: 0,
+                                originX: event.clientX,
+                                originY: event.clientY,
+                                moved: 0
+                              }
+                            : {
+                                kind: 'resize',
+                                row,
+                                edge,
+                                from: planFrom,
+                                to: planTo,
+                                originX: event.clientX,
+                                originY: event.clientY,
+                                moved: 0
+                              }
+                        );
+                      }}
+                      onClear={() => void setPlan(row.id, null, null)}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <p className="text-xs text-ink-3">
+        Проведите указателем по строке задачи, чтобы поставить её на дни; готовую полоску можно
+        двигать и растягивать за края. Этот таймлайн независим от учёта времени: он показывает, что
+        вы собираетесь делать, а не что уже сделано.
+      </p>
+
+      {editing !== null && (
+        <TaskForm
+          projectId={editing.projectId}
+          initial={editing}
+          onClose={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
+
+      {busy && <span className="sr-only">идёт обновление</span>}
+    </div>
+  );
+}
+
+type Drag =
+  | { kind: 'create'; row: PlanRow; from: string; to: string; originX: number; originY: number; moved: number }
+  | {
+      kind: 'move';
+      row: PlanRow;
+      from: string;
+      to: string;
+      grabbedDay: string;
+      shift: number;
+      originX: number;
+      originY: number;
+      moved: number;
+    }
+  | {
+      kind: 'resize';
+      row: PlanRow;
+      edge: 'start' | 'end';
+      from: string;
+      to: string;
+      originX: number;
+      originY: number;
+      moved: number;
+    };
+
+/** Полоска плана: своя или та, что сейчас тянут указателем. */
+function Bar({
+  row,
+  days,
+  drag,
+  onGrab,
+  onClear
+}: {
+  row: PlanRow;
+  days: string[];
+  drag: Drag | null;
+  onGrab: (event: ReactPointerEvent<HTMLDivElement>, edge: 'start' | 'end' | null) => void;
+  onClear: () => void;
+}): ReactElement | null {
+  const mine = drag !== null && drag.row.id === row.id;
+
+  let planFrom = row.plannedFrom;
+  let planTo = row.plannedTo;
+
+  if (mine && drag.kind === 'create') {
+    [planFrom, planTo] = order(drag.from, drag.to);
+  } else if (mine && drag.kind === 'move') {
+    planFrom = addDays(drag.from, drag.shift);
+    planTo = addDays(drag.to, drag.shift);
+  } else if (mine && drag.kind === 'resize') {
+    planFrom = drag.from;
+    planTo = drag.to;
+  }
+
+  if (planFrom === null || planTo === null) return null;
+
+  const first = days[0] ?? planFrom;
+  const last = days[days.length - 1] ?? planTo;
+  // Полоска может начинаться раньше показанного отрезка или уходить за него:
+  // обрезаем, но помечаем, что она продолжается.
+  if (planTo < first || planFrom > last) return null;
+
+  const startIndex = Math.max(0, daysBetween(first, planFrom));
+  const endIndex = Math.min(days.length - 1, daysBetween(first, planTo));
+  const cutStart = planFrom < first;
+  const cutEnd = planTo > last;
+
+  return (
+    <div
+      onPointerDown={(event) => onGrab(event, null)}
+      title={`${planFrom} — ${planTo}`}
+      className={`absolute top-1/2 flex h-6 -translate-y-1/2 cursor-grab items-center gap-1 rounded-md border px-1.5 text-[11px] ${
+        row.status === 'done'
+          ? 'border-ok/50 bg-ok/15 text-ink-2'
+          : 'border-accent/50 bg-accent/15'
+      } ${cutStart ? 'rounded-l-none' : ''} ${cutEnd ? 'rounded-r-none' : ''}`}
+      style={{
+        left: startIndex * DAY_WIDTH + 2,
+        width: (endIndex - startIndex + 1) * DAY_WIDTH - 4
+      }}
+    >
+      {!cutStart && (
+        <div
+          onPointerDown={(event) => onGrab(event, 'start')}
+          className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize"
+        />
+      )}
+
+      <span className="min-w-0 flex-1 truncate">
+        {cutStart && '← '}
+        {planDays(planFrom, planTo)}
+        {cutEnd && ' →'}
+      </span>
+
+      <button
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={onClear}
+        className="shrink-0 text-ink-3 hover:text-danger"
+        title="Снять с плана"
+      >
+        ×
+      </button>
+
+      {!cutEnd && (
+        <div
+          onPointerDown={(event) => onGrab(event, 'end')}
+          className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize"
+        />
+      )}
+    </div>
+  );
+}
+
+function isWeekend(day: string): boolean {
+  const weekday = new Date(startOfDay(day)).getDay();
+  return weekday === 0 || weekday === 6;
+}
+
+/** Сколько дней от одной даты до другой; отрицательное — назад. */
+function daysBetween(from: string, to: string): number {
+  return Math.round((startOfDay(to) - startOfDay(from)) / (24 * 60 * 60 * 1000));
+}
+
+function order(a: string, b: string): [string, string] {
+  return a <= b ? [a, b] : [b, a];
+}
+
+/**
+ * Подпись внутри полоски — «3 дня».
+ *
+ * У однодневного плана подписи нет: в сорок точек ширины она всё равно не
+ * помещается и обрезается в огрызок, а дата и так стоит в шапке столбца.
+ */
+function planDays(from: string, to: string): string {
+  const count = daysBetween(from, to) + 1;
+  return count === 1 ? '' : `${count} ${plural(count)}`;
+}
+
+function plural(count: number): string {
+  const last = count % 10;
+  const teen = count % 100 >= 11 && count % 100 <= 14;
+  if (!teen && last === 1) return 'день';
+  if (!teen && last >= 2 && last <= 4) return 'дня';
+  return 'дней';
+}

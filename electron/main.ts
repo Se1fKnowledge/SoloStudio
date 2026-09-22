@@ -11,6 +11,7 @@ import type {
   TaskInput,
   TimerState,
   BoardFilter,
+  PlanFilter,
   TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
@@ -27,6 +28,7 @@ import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from
 import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
 import * as board from './services/board';
+import * as plan from './services/plan';
 
 /**
  * Ключи запуска для самопроверок:
@@ -172,6 +174,11 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.planList, (_event, filter: PlanFilter) => plan.listPlan(filter));
+  ipcMain.handle(IPC.planSet, (_event, id: string, from: string | null, to: string | null) =>
+    plan.setTaskPlan(id, from, to)
+  );
 
   ipcMain.handle(IPC.boardList, (_event, filter: BoardFilter) => board.listBoard(filter));
   ipcMain.handle(IPC.boardMove, (_event, id: string, status: TaskStatus, index: number) =>

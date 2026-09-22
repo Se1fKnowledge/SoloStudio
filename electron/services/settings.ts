@@ -25,7 +25,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   /** Валюта по умолчанию для новых проектов. */
   defaultCurrency: 'RUB',
   /** Шаг разметки сетки недели: получасовые деления читаются легче всего. */
-  gridStepMinutes: 30
+  gridStepMinutes: 30,
+  /** Четыре недели на таймлайне: месяц вперёд — привычный горизонт. */
+  planWeeks: 4
 };
 
 function parse<K extends keyof AppSettings>(key: K, raw: string): AppSettings[K] {

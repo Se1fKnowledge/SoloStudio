@@ -15,6 +15,8 @@ import {
   type StartTimerInput,
   type TaskInput,
   BoardCard,
+  PlanFilter,
+  PlanRow,
   BoardFilter,
   ProjectPickerRow,
   type TagRow,
@@ -67,6 +69,12 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  plan: {
+    list: (filter: PlanFilter) => ipcRenderer.invoke(IPC.planList, filter) as Promise<PlanRow[]>,
+    set: (id: string, from: string | null, to: string | null) =>
+      ipcRenderer.invoke(IPC.planSet, id, from, to) as Promise<TaskRow>
   },
 
   board: {

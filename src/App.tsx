@@ -4,20 +4,22 @@ import type { AppInfo } from '@shared/ipc-api';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { TimerPage } from './features/timer/TimerPage';
 import { BoardPage } from './features/board/BoardPage';
+import { PlanPage } from './features/plan/PlanPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M4: канбан-доска.
+ * Milestone M5: планирование на таймлайне.
  *
  * Экраны: учёт времени (сетка недели и список за день), канбан-доска,
- * справочник клиентов и задач, настройки. Диаграмма Ганта, финансовый
- * дашборд и отчёты клиенту приходят на M5–M8.
+ * таймлайн планирования, справочник клиентов и задач, настройки. Финансовый
+ * дашборд и отчёты клиенту приходят на M6–M8.
  */
-type Tab = 'timer' | 'board' | 'catalog' | 'settings';
+type Tab = 'timer' | 'board' | 'plan' | 'catalog' | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
   { id: 'board', label: 'Доска' },
+  { id: 'plan', label: 'План' },
   { id: 'catalog', label: 'Клиенты и задачи' },
   { id: 'settings', label: 'Настройки' }
 ];
@@ -79,6 +81,7 @@ export function App(): ReactElement {
 
       {tab === 'timer' && <TimerPage />}
       {tab === 'board' && <BoardPage />}
+      {tab === 'plan' && <PlanPage />}
       {tab === 'catalog' && <CatalogPage />}
       {tab === 'settings' && <SettingsPanel />}
     </div>

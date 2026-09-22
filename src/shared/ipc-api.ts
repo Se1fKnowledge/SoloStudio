@@ -165,6 +165,21 @@ export interface BoardFilter {
   billableOnly: boolean;
 }
 
+// ─────────────────────────────────────────────── планирование (Гант)
+
+/** Строка таймлайна: задача с контекстом и плановыми датами. */
+export interface PlanRow extends TaskRow {
+  projectName: string;
+  clientName: string;
+  tags: TagRow[];
+}
+
+export interface PlanFilter {
+  projectId: string | null;
+  /** Готовые задачи по умолчанию скрыты: план — про то, что впереди. */
+  includeDone: boolean;
+}
+
 // ─────────────────────────────────────────────── таймер и учтённое время
 
 export interface SessionRow {
@@ -242,6 +257,8 @@ export interface AppSettings {
   defaultCurrency: string;
   /** Шаг разметки сетки недели в минутах: 60, 30, 15 или 5. */
   gridStepMinutes: number;
+  /** Сколько недель показывать на таймлайне планирования. */
+  planWeeks: number;
 }
 
 export interface TimerState {
@@ -285,6 +302,11 @@ export interface SoloStudioApi {
     setArchived(id: string, archived: boolean): Promise<TaskRow>;
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
+  };
+  plan: {
+    list(filter: PlanFilter): Promise<PlanRow[]>;
+    /** Обе границы включительные; null в обеих — снять с плана. */
+    set(id: string, from: string | null, to: string | null): Promise<TaskRow>;
   };
   board: {
     list(filter: BoardFilter): Promise<BoardCard[]>;
@@ -342,6 +364,8 @@ export const IPC = {
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
+  planList: 'plan:list',
+  planSet: 'plan:set',
   boardList: 'board:list',
   boardMove: 'board:move',
   boardBillable: 'board:billable',

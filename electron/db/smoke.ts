@@ -16,6 +16,7 @@ import {
 } from '../services/sessions';
 import { createTag, tagsBySession } from '../services/tags';
 import { listBoard, moveTask, setTaskTags } from '../services/board';
+import { listPlan, setTaskPlan } from '../services/plan';
 import { amountMinor } from '../../src/shared/money';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
@@ -147,6 +148,25 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       report.clientId = client.id;
       report.projectId = project.id;
       report.taskId = task.id;
+      // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
+      // учтённом времени.
+      setTaskPlan(first.id, '2026-10-05', '2026-10-07');
+      setTaskPlan(second.id, '2026-10-06', '2026-10-06');
+
+      let badRangeRejected = false;
+      try {
+        setTaskPlan(third.id, '2026-10-09', '2026-10-02');
+      } catch {
+        badRangeRejected = true;
+      }
+      let halfPlanRejected = false;
+      try {
+        setTaskPlan(third.id, '2026-10-09', null);
+      } catch {
+        halfPlanRejected = true;
+      }
+      report.planRejections = { badRangeRejected, halfPlanRejected };
+
       report.boardOrderAfterMove = listBoard({
         projectId: project.id,
         tagId: null,
@@ -180,6 +200,23 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         billableOnly: false
       });
 
+      const planRows = listPlan({ projectId: null, includeDone: false });
+      const planned = planRows
+        .filter((row) => row.plannedFrom !== null)
+        .map((row) => `${row.title}: ${row.plannedFrom}..${row.plannedTo}`)
+        .sort();
+      const unplanned = planRows.filter((row) => row.plannedFrom === null).map((row) => row.title);
+
+      // Независимость плана от факта: у задачи с планом нет ни одной рабочей
+      // сессии, и наоборот — постановка в план её не завела (БТ1.13).
+      const sessionsOfPlanned = listSessions(0, Date.now() + 365 * 24 * 60 * 60_000).filter(
+        (session) => session.taskId !== null && planned.length > 0 && session.taskId === planRows[0]?.id
+      );
+
+      report.planAfterRestart = planned;
+      report.unplanned = unplanned.sort();
+      report.sessionsTouchedByPlan = sessionsOfPlanned.length;
+
       report.boardAfterRestart = { todo, doing };
       report.taggedTask = tagged?.tags.map((tag) => tag.name) ?? [];
       report.filteredByTag = byTag.map((card) => card.title);
@@ -204,7 +241,12 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         tagged?.tags.length === 1 &&
         tagged.tags[0]?.name === 'срочное' &&
         byTag.length === 1 &&
-        byTag[0]?.title === 'Вторая';
+        byTag[0]?.title === 'Вторая' &&
+        planned.length === 2 &&
+        planned[0] === 'Вторая: 2026-10-06..2026-10-06' &&
+        planned[1] === 'Первая: 2026-10-05..2026-10-07' &&
+        unplanned.includes('Третья') &&
+        sessionsOfPlanned.length === 0;
     }
   } catch (error) {
     report.ok = false;
@@ -713,24 +755,38 @@ export async function runRendererSmokeTest(
     // Доска на своей вкладке: проба нажимает её, как это сделал бы человек.
     const boardProbe = (await window.webContents.executeJavaScript(
       `(async () => {
-        const tab = Array.from(document.querySelectorAll('button')).find(
-          (b) => b.textContent.trim() === 'Доска'
-        );
-        if (!tab) return { opened: false, columns: [] };
-        tab.click();
-        await new Promise((r) => setTimeout(r, 600));
-        const text = document.body.innerText;
+        const open = async (label) => {
+          const tab = Array.from(document.querySelectorAll('button')).find(
+            (b) => b.textContent.trim() === label
+          );
+          if (!tab) return null;
+          tab.click();
+          await new Promise((r) => setTimeout(r, 600));
+          return document.body.innerText;
+        };
+
+        const boardText = await open('Доска');
+        if (boardText === null) return { opened: false, columns: [], filters: [], plan: [] };
+
+        const planText = await open('План');
+
         return {
           opened: true,
           columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
-            text.includes(c)
+            boardText.includes(c)
           ),
           filters: ['все проекты', 'все теги', 'только оплачиваемые'].filter((f) =>
-            text.includes(f)
-          )
+            boardText.includes(f)
+          ),
+          plan:
+            planText === null
+              ? []
+              : ['показывать готовые', '2 нед.', '4 нед.', '8 нед.'].filter((p) =>
+                  planText.includes(p)
+                )
         };
       })()`
-    )) as { opened: boolean; columns: string[]; filters: string[] };
+    )) as { opened: boolean; columns: string[]; filters: string[]; plan: string[] };
 
     report.board = boardProbe;
 
@@ -738,6 +794,10 @@ export async function runRendererSmokeTest(
     // или что блоки легли мимо делений. Делается по требованию, ключом
     // --smoke-shot, и в обычном прогоне самопроверки не участвует.
     if (shotPath !== undefined) {
+      // Окно невидимое, и его поверхность обновляется лениво: без паузы
+      // снимок ловит предыдущий кадр — например, вкладку, открытую до
+      // последнего нажатия.
+      await new Promise((resolve) => setTimeout(resolve, 800));
       const image = await window.webContents.capturePage();
       writeFileSync(shotPath, image.toPNG());
       report.shot = shotPath;
@@ -753,6 +813,7 @@ export async function runRendererSmokeTest(
       boardProbe.opened &&
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
+      boardProbe.plan.length === 4 &&
       probe.weekColumns.length === 7 &&
       probe.stepButtons.length === 4 &&
       probe.hourRuler &&
