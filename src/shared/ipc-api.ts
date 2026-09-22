@@ -53,6 +53,10 @@ export interface ClientRow {
   name: string;
   contact: string;
   note: string;
+  /** Фото как data-URL: картинка живёт в базе и переезжает вместе с ней. */
+  avatar: string | null;
+  /** Ссылки на ресурсы клиента, по одной в строке. */
+  links: string;
   createdAt: number;
   archivedAt: number | null;
 }
@@ -70,6 +74,8 @@ export interface ProjectRow {
   startsOn: string | null;
   endsOn: string | null;
   isFavourite: number;
+  /** Момент, когда проект объявлен завершённым. null — ещё в работе. */
+  completedAt: number | null;
   createdAt: number;
   archivedAt: number | null;
 }
@@ -97,6 +103,9 @@ export interface ClientInput {
   name: string;
   contact: string;
   note: string;
+  avatar: string | null;
+  links: string;
+  tagIds: string[];
 }
 
 export interface ProjectInput {
@@ -145,6 +154,94 @@ export interface TaskPickerRow {
   projectId: string;
   projectName: string;
   clientName: string;
+}
+
+// ─────────────────────────────────────────────── сводки по клиентам и проектам
+
+/** За какой срок считать итоги. */
+export type Period = 'month' | 'quarter' | 'year' | 'all';
+
+export const PERIOD_RU: Record<Period, string> = {
+  month: 'месяц',
+  quarter: 'квартал',
+  year: 'год',
+  all: 'всё время'
+};
+
+export const PERIODS: readonly Period[] = ['month', 'quarter', 'year', 'all'];
+
+/** Строка списка клиентов. */
+export interface ClientCard {
+  id: string;
+  name: string;
+  contact: string;
+  note: string;
+  avatar: string | null;
+  links: string;
+  projectsCount: number;
+  activeProjectsCount: number;
+  minutes: number;
+  amountMinor: number;
+  currency: string;
+  lastActivityAt: number | null;
+  tags: TagRow[];
+}
+
+/** Карточка клиента вместе с его проектами. */
+export interface ClientDetail {
+  id: string;
+  name: string;
+  contact: string;
+  note: string;
+  avatar: string | null;
+  links: string;
+  createdAt: number;
+  tags: TagRow[];
+  projects: {
+    id: string;
+    name: string;
+    currency: string;
+    completedAt: number | null;
+    minutes: number;
+    amountMinor: number;
+  }[];
+}
+
+/** Строка списка проектов. */
+export interface ProjectCard extends ProjectRow {
+  clientName: string;
+  minutes: number;
+  amountMinor: number;
+  isBillable: boolean;
+  /** Первая и последняя учтённая работа по проекту. */
+  firstAt: number | null;
+  lastAt: number | null;
+  tasksCount: number;
+}
+
+/** Карточка проекта вместе с задачами и итогами по каждой. */
+export interface ProjectDetail extends ProjectRow {
+  clientName: string;
+  minutes: number;
+  amountMinor: number;
+  tasks: (TaskRow & { minutes: number; amountMinor: number })[];
+}
+
+/** Доля в заработке — для круговой диаграммы. */
+export interface EarningSlice {
+  id: string;
+  label: string;
+  amountMinor: number;
+  currency: string;
+  minutes: number;
+}
+
+/** Строка таблицы активности: один день. */
+export interface ActivityRow {
+  day: string;
+  minutes: number;
+  amountMinor: number;
+  sessions: number;
 }
 
 // ─────────────────────────────────────────────── канбан-доска
@@ -303,6 +400,16 @@ export interface SoloStudioApi {
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
   };
+  overview: {
+    clients(period: Period): Promise<ClientCard[]>;
+    client(id: string, period: Period): Promise<ClientDetail>;
+    earningsByClient(period: Period): Promise<EarningSlice[]>;
+    activity(period: Period, clientId: string | null): Promise<ActivityRow[]>;
+    projects(period: Period, clientId: string | null): Promise<ProjectCard[]>;
+    project(id: string, period: Period): Promise<ProjectDetail>;
+    earningsByTask(projectId: string, period: Period): Promise<EarningSlice[]>;
+    setProjectCompleted(id: string, completed: boolean): Promise<ProjectRow>;
+  };
   plan: {
     list(filter: PlanFilter): Promise<PlanRow[]>;
     /** Обе границы включительные; null в обеих — снять с плана. */
@@ -364,6 +471,14 @@ export const IPC = {
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
+  overviewClients: 'overview:clients',
+  overviewClient: 'overview:client',
+  overviewEarningsByClient: 'overview:earnings-by-client',
+  overviewActivity: 'overview:activity',
+  overviewProjects: 'overview:projects',
+  overviewProject: 'overview:project',
+  overviewEarningsByTask: 'overview:earnings-by-task',
+  overviewCompleteProject: 'overview:complete-project',
   planList: 'plan:list',
   planSet: 'plan:set',
   boardList: 'board:list',

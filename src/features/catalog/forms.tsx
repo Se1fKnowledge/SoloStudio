@@ -1,6 +1,7 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
+import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
-import { Field, inputClass } from '@shared/ui/Field';
+import { Field, inputClass, plainButton, smallButton } from '@shared/ui/Field';
 import { toInputValue } from '@shared/money';
 import {
   BILLING_MODES,
@@ -18,6 +19,8 @@ import {
 } from '@shared/ipc-api';
 import { CURRENCY_CODES } from '@shared/money';
 import { useCatalog } from '../../store/catalog';
+import { TagPicker } from '../tags/TagPicker';
+import { Avatar } from '@shared/ui/Avatar';
 
 /**
  * Закрывать окно можно только после успешного сохранения: иначе при ошибке
@@ -35,9 +38,12 @@ const ghostButton = 'rounded-lg px-4 py-2 text-ink-2 hover:bg-surface-2';
 
 export function ClientForm({
   initial,
+  initialTagIds = [],
   onClose
 }: {
   initial: ClientRow | null;
+  /** Теги клиента приходят снаружи: в строке списка их уже загрузили. */
+  initialTagIds?: string[];
   onClose: () => void;
 }): ReactElement {
   const saveClient = useCatalog((state) => state.saveClient);
@@ -45,21 +51,68 @@ export function ClientForm({
   const [name, setName] = useState(initial?.name ?? '');
   const [contact, setContact] = useState(initial?.contact ?? '');
   const [note, setNote] = useState(initial?.note ?? '');
+  const [avatar, setAvatar] = useState<string | null>(initial?.avatar ?? null);
+  const [links, setLinks] = useState(initial?.links ?? '');
+  const [tagIds, setTagIds] = useState<string[]>(initialTagIds);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   return (
     <Modal title={initial === null ? 'Новый клиент' : 'Клиент'} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void save(() => saveClient(initial?.id ?? null, { name, contact, note }), onClose);
+          void save(
+            () => saveClient(initial?.id ?? null, { name, contact, note, avatar, links, tagIds }),
+            onClose
+          );
         }}
       >
+        <div className="mb-3 flex items-center gap-3">
+          <Avatar name={name} avatar={avatar} size={56} />
+          <div className="flex flex-col gap-1">
+            <label className={`${plainButton} cursor-pointer text-xs`}>
+              Выбрать фото
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file === undefined) return;
+                  // Читаем на стороне интерфейса: главному процессу файл не
+                  // нужен, в базу уходит уже готовый data-URL.
+                  if (file.size > 512 * 1024) {
+                    setAvatarError('Фото больше 512 КБ — возьмите файл поменьше');
+                    return;
+                  }
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setAvatar(typeof reader.result === 'string' ? reader.result : null);
+                    setAvatarError(null);
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </label>
+            {avatar !== null && (
+              <button type="button" className={smallButton} onClick={() => setAvatar(null)}>
+                убрать фото
+              </button>
+            )}
+            {avatarError !== null && <span className="text-xs text-danger">{avatarError}</span>}
+          </div>
+        </div>
+
         <Field label="Название">
           <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
         <Field label="Контакт" hint="почта, телеграм — как удобнее связываться">
           <input className={inputClass} value={contact} onChange={(e) => setContact(e.target.value)} />
         </Field>
+        <Field label="Ссылки" hint="по одной в строке: репозиторий, макеты, папка с материалами">
+          <textarea className={inputClass} rows={2} value={links} onChange={(e) => setLinks(e.target.value)} />
+        </Field>
+        <TagPicker selected={tagIds} onChange={setTagIds} />
         <Field label="Заметка">
           <textarea className={inputClass} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
@@ -81,12 +134,23 @@ export function ProjectForm({
   initial,
   onClose
 }: {
-  clientId: string;
+  /** null — проект заводят вне карточки клиента, и его надо выбрать. */
+  clientId: string | null;
   initial: ProjectRow | null;
   onClose: () => void;
 }): ReactElement {
   const saveProject = useCatalog((state) => state.saveProject);
   const busy = useCatalog((state) => state.busy);
+  const [client, setClient] = useState(initial?.clientId ?? clientId ?? '');
+  const [clientOptions, setClientOptions] = useState<ClientRow[]>([]);
+
+  useEffect(() => {
+    if (clientId !== null || initial !== null) return;
+    void api()
+      .clients.list()
+      .then(setClientOptions)
+      .catch(() => setClientOptions([]));
+  }, [clientId, initial]);
   const [name, setName] = useState(initial?.name ?? '');
   const [note, setNote] = useState(initial?.note ?? '');
   const [currency, setCurrency] = useState(initial?.currency ?? 'RUB');
@@ -105,7 +169,7 @@ export function ProjectForm({
           void save(
             () =>
               saveProject(initial?.id ?? null, {
-                clientId,
+                clientId: client,
                 name,
                 note,
                 currency,
@@ -120,6 +184,19 @@ export function ProjectForm({
           );
         }}
       >
+        {clientId === null && initial === null && (
+          <Field label="Клиент" hint="проект всегда принадлежит клиенту">
+            <select className={inputClass} value={client} onChange={(e) => setClient(e.target.value)}>
+              <option value="">— выберите клиента —</option>
+              {clientOptions.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+
         <Field label="Название">
           <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>

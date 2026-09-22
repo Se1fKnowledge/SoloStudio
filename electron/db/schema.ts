@@ -26,9 +26,33 @@ export const clients = sqliteTable('clients', {
   name: text('name').notNull(),
   contact: text('contact').notNull().default(''),
   note: text('note').notNull().default(''),
+  /**
+   * Фото клиента как data-URL.
+   *
+   * Лежит прямо в базе, а не файлом рядом: так карточка клиента переезжает
+   * на другое устройство одним файлом базы (БТ5), и не приходится городить
+   * свой протокол для показа картинок из пользовательской папки.
+   */
+  avatar: text('avatar'),
+  /** Ссылки на ресурсы клиента, по одной в строке. */
+  links: text('links').notNull().default(''),
   createdAt: integer('created_at').notNull(),
   archivedAt: integer('archived_at')
 });
+
+/** Теги клиента (БТ1.9 распространяется и на клиентов в интерфейсе). */
+export const clientTags = sqliteTable(
+  'client_tags',
+  {
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => tags.id)
+  },
+  (table) => [primaryKey({ columns: [table.clientId, table.tagId] })]
+);
 
 /**
  * Проект.
@@ -64,6 +88,8 @@ export const projects = sqliteTable(
     startsOn: text('starts_on'),
     endsOn: text('ends_on'),
     isFavourite: integer('is_favourite').notNull().default(0),
+    /** Момент, когда проект объявлен завершённым. null — ещё в работе. */
+    completedAt: integer('completed_at'),
     createdAt: integer('created_at').notNull(),
     archivedAt: integer('archived_at')
   },

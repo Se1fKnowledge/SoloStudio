@@ -1,26 +1,28 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
-import { CatalogPage } from './features/catalog/CatalogPage';
+import { ClientsPage } from './features/clients/ClientsPage';
+import { ProjectsPage } from './features/projects/ProjectsPage';
+import { TasksPage } from './features/tasks/TasksPage';
 import { TimerPage } from './features/timer/TimerPage';
-import { BoardPage } from './features/board/BoardPage';
 import { PlanPage } from './features/plan/PlanPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M5: планирование на таймлайне.
+ * Версия 0.6.1: клиенты, проекты и задачи — отдельными экранами.
  *
- * Экраны: учёт времени (сетка недели и список за день), канбан-доска,
- * таймлайн планирования, справочник клиентов и задач, настройки. Финансовый
- * дашборд и отчёты клиенту приходят на M6–M8.
+ * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
+ * клиенты и проекты со своими сводками, настройки. Отчёты клиенту и смена
+ * тарифов с пересчётом приходят на M6–M8.
  */
-type Tab = 'timer' | 'board' | 'plan' | 'catalog' | 'settings';
+type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
-  { id: 'board', label: 'Доска' },
+  { id: 'tasks', label: 'Задачи' },
   { id: 'plan', label: 'План' },
-  { id: 'catalog', label: 'Клиенты и задачи' },
+  { id: 'clients', label: 'Клиенты' },
+  { id: 'projects', label: 'Проекты' },
   { id: 'settings', label: 'Настройки' }
 ];
 
@@ -80,9 +82,10 @@ export function App(): ReactElement {
       </header>
 
       {tab === 'timer' && <TimerPage />}
-      {tab === 'board' && <BoardPage />}
+      {tab === 'tasks' && <TasksPage />}
       {tab === 'plan' && <PlanPage />}
-      {tab === 'catalog' && <CatalogPage />}
+      {tab === 'clients' && <ClientsPage />}
+      {tab === 'projects' && <ProjectsPage />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );

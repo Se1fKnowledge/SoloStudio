@@ -15,8 +15,15 @@ import { usePlan, weeksOf } from '../../store/plan';
 import { TagDots } from '../tags/TagPicker';
 import { TaskForm } from '../catalog/forms';
 
-/** Ширина дня на шкале в точках. */
-const DAY_WIDTH = 40;
+/**
+ * Ширина дня на шкале.
+ *
+ * Считается от ширины окна: шкала должна занимать его целиком, а не
+ * обрываться посередине. Меньше минимума не опускаемся — в узкой ячейке не
+ * разобрать ни дату, ни полоску, — и тогда шкала прокручивается.
+ */
+const MIN_DAY_WIDTH = 56;
+const NAME_WIDTH = 224;
 /** Сколько точек указатель должен пройти, чтобы это считалось переносом. */
 const DRAG_THRESHOLD = 4;
 const RANGES = [2, 4, 8];
@@ -33,7 +40,7 @@ const RANGES = [2, 4, 8];
  * и растягивается за края. Границы плана — целые дни, включительно с обеих
  * сторон: «делаю это во вторник» — это один день, а не ноль.
  */
-export function PlanPage(): ReactElement {
+export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
   const { rows, filter, settings, from, busy, error, load, setFilter, setFrom, setWeeks, setPlan, dismissError } =
     usePlan();
 
@@ -42,12 +49,36 @@ export function PlanPage(): ReactElement {
   const [editing, setEditing] = useState<PlanRow | null>(null);
 
   const lanes = useRef(new Map<string, HTMLDivElement>());
+  const scroller = useRef<HTMLElement | null>(null);
+  const [available, setAvailable] = useState(0);
+
   const today = useToday();
   const weeks = weeksOf(settings);
   const days = Array.from({ length: weeks * 7 }, (_, index) => addDays(from, index));
 
+  // Ширину окна узнаём наблюдателем, а не при отрисовке: читать размеры во
+  // время рендера нельзя, да и окно меняют уже после него.
   useEffect(() => {
-    void load();
+    const element = scroller.current;
+    if (element === null) return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      setAvailable(width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const dayWidth = Math.max(MIN_DAY_WIDTH, Math.floor((available - NAME_WIDTH) / days.length) || 0);
+
+  useEffect(() => {
+    // Внутри карточки проекта показываем только его задачи, и выбор проекта
+    // там ни к чему: он уже сделан. Фильтр ставим до загрузки, иначе первый
+    // ответ пришёл бы со всеми проектами и экран моргнул бы чужими строками.
+    void (async () => {
+      if (lockedProjectId !== undefined) await setFilter({ projectId: lockedProjectId });
+      await load();
+    })();
     void api()
       .projects.listAll()
       .then(setProjects)
@@ -61,7 +92,7 @@ export function PlanPage(): ReactElement {
     const lane = lanes.current.get(taskId);
     if (lane === undefined) return from;
     const rect = lane.getBoundingClientRect();
-    const index = Math.floor((clientX - rect.left) / DAY_WIDTH);
+    const index = Math.floor((clientX - rect.left) / dayWidth);
     return addDays(from, Math.max(0, Math.min(days.length - 1, index)));
   }
 
@@ -143,20 +174,22 @@ export function PlanPage(): ReactElement {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <select
-          className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
-          value={filter.projectId ?? ''}
-          onChange={(event) =>
-            void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
-          }
-        >
-          <option value="">все проекты</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.clientName} · {project.name}
-            </option>
-          ))}
-        </select>
+        {lockedProjectId === undefined && (
+          <select
+            className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+            value={filter.projectId ?? ''}
+            onChange={(event) =>
+              void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
+            }
+          >
+            <option value="">все проекты</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.clientName} · {project.name}
+              </option>
+            ))}
+          </select>
+        )}
 
         <label className="flex items-center gap-2 text-sm text-ink-2">
           <input
@@ -197,8 +230,11 @@ export function PlanPage(): ReactElement {
         </div>
       </div>
 
-      <section className="min-h-0 flex-1 overflow-auto rounded-app border border-line bg-surface">
-        <div style={{ width: 224 + days.length * DAY_WIDTH }}>
+      <section
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-auto rounded-app border border-line bg-surface"
+      >
+        <div style={{ minWidth: NAME_WIDTH + days.length * dayWidth }}>
           {/* Шапка со днями: липкая и сверху, и слева, иначе при прокрутке
               к декабрю непонятно, чья это строка. */}
           <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
@@ -211,7 +247,7 @@ export function PlanPage(): ReactElement {
                 className={`shrink-0 border-r border-line py-1 text-center text-[11px] ${
                   day === today ? 'bg-accent/10 font-medium text-accent' : 'text-ink-3'
                 } ${isWeekend(day) ? 'bg-surface-2' : ''}`}
-                style={{ width: DAY_WIDTH }}
+                style={{ width: dayWidth }}
               >
                 <div>{weekdayShort(day)}</div>
                 <div>{shortDay(day)}</div>
@@ -252,7 +288,7 @@ export function PlanPage(): ReactElement {
                       else lanes.current.set(row.id, element);
                     }}
                     className="relative"
-                    style={{ width: days.length * DAY_WIDTH, height: 48 }}
+                    style={{ width: days.length * dayWidth, height: 48 }}
                     onPointerDown={(event) => {
                       if (event.button !== 0) return;
                       const day = dayAt(row.id, event.clientX);
@@ -275,13 +311,14 @@ export function PlanPage(): ReactElement {
                         className={`absolute inset-y-0 border-r border-line ${
                           isWeekend(day) ? 'bg-surface-2/60' : ''
                         } ${day === today ? 'bg-accent/5' : ''}`}
-                        style={{ left: index * DAY_WIDTH, width: DAY_WIDTH }}
+                        style={{ left: index * dayWidth, width: dayWidth }}
                       />
                     ))}
 
                     <Bar
                       row={row}
                       days={days}
+                      dayWidth={dayWidth}
                       drag={drag}
                       onGrab={(event, edge) => {
                         event.stopPropagation();
@@ -374,12 +411,14 @@ type Drag =
 function Bar({
   row,
   days,
+  dayWidth,
   drag,
   onGrab,
   onClear
 }: {
   row: PlanRow;
   days: string[];
+  dayWidth: number;
   drag: Drag | null;
   onGrab: (event: ReactPointerEvent<HTMLDivElement>, edge: 'start' | 'end' | null) => void;
   onClear: () => void;
@@ -422,8 +461,8 @@ function Bar({
           : 'border-accent/50 bg-accent/15'
       } ${cutStart ? 'rounded-l-none' : ''} ${cutEnd ? 'rounded-r-none' : ''}`}
       style={{
-        left: startIndex * DAY_WIDTH + 2,
-        width: (endIndex - startIndex + 1) * DAY_WIDTH - 4
+        left: startIndex * dayWidth + 2,
+        width: (endIndex - startIndex + 1) * dayWidth - 4
       }}
     >
       {!cutStart && (

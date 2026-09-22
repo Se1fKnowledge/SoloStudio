@@ -2,6 +2,7 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, tasks } from '../db/schema';
 import { newId } from './ids';
+import { setClientTags } from './overview';
 import { parseMinor } from '../../src/shared/money';
 import type {
   ClientInput,
@@ -62,11 +63,34 @@ export function createClient(input: ClientInput): ClientRow {
     name: requireText(input.name, 'название клиента'),
     contact: input.contact.trim(),
     note: input.note.trim(),
+    avatar: normaliseAvatar(input.avatar),
+    links: input.links.trim(),
     createdAt: Date.now(),
     archivedAt: null
   };
   db.insert(clients).values(row).run();
+  setClientTags(row.id, input.tagIds);
   return row;
+}
+
+/**
+ * Фото клиента приходит data-URL и хранится как есть.
+ *
+ * Ограничение по размеру стоит здесь, а не в интерфейсе: база — это файл,
+ * который пользователь переносит между устройствами, и несколько мегабайт
+ * картинки в каждой карточке превратили бы перенос в мучение.
+ */
+const AVATAR_LIMIT = 512 * 1024;
+
+function normaliseAvatar(avatar: string | null): string | null {
+  if (avatar === null || avatar === '') return null;
+  if (!avatar.startsWith('data:image/')) {
+    throw new Error('Фото должно быть картинкой');
+  }
+  if (avatar.length > AVATAR_LIMIT) {
+    throw new Error('Фото больше 512 КБ — возьмите файл поменьше');
+  }
+  return avatar;
 }
 
 export function updateClient(id: string, input: ClientInput): ClientRow {
@@ -75,10 +99,13 @@ export function updateClient(id: string, input: ClientInput): ClientRow {
     .set({
       name: requireText(input.name, 'название клиента'),
       contact: input.contact.trim(),
-      note: input.note.trim()
+      note: input.note.trim(),
+      avatar: normaliseAvatar(input.avatar),
+      links: input.links.trim()
     })
     .where(eq(clients.id, id))
     .run();
+  setClientTags(id, input.tagIds);
   return getClient(id);
 }
 

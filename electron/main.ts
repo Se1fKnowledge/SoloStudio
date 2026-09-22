@@ -12,6 +12,7 @@ import type {
   TimerState,
   BoardFilter,
   PlanFilter,
+  Period,
   TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
@@ -29,6 +30,7 @@ import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
 import * as board from './services/board';
 import * as plan from './services/plan';
+import * as overview from './services/overview';
 
 /**
  * Ключи запуска для самопроверок:
@@ -39,12 +41,14 @@ import * as plan from './services/plan';
  *                                       сценарий DoD для M2 в два запуска
  *   --smoke-renderer=<файл>             окно отрисовывается без ошибок
  *   --smoke-shot=<файл.png>             вдобавок снять окно в картинку
+ *   --smoke-tab=<название>              какую вкладку снимать
  */
 const SMOKE_DB_PREFIX = '--smoke-db=';
 const SMOKE_CATALOG_PREFIX = '--smoke-catalog=';
 const SMOKE_TIMER_PREFIX = '--smoke-timer=';
 const SMOKE_RENDERER_PREFIX = '--smoke-renderer=';
 const SMOKE_SHOT_PREFIX = '--smoke-shot=';
+const SMOKE_TAB_PREFIX = '--smoke-tab=';
 const SMOKE_PHASE_PREFIX = '--smoke-phase=';
 
 function argValue(prefix: string): string | undefined {
@@ -56,6 +60,7 @@ const catalogReportPath = argValue(SMOKE_CATALOG_PREFIX);
 const timerReportPath = argValue(SMOKE_TIMER_PREFIX);
 const rendererReportPath = argValue(SMOKE_RENDERER_PREFIX);
 const rendererShotPath = argValue(SMOKE_SHOT_PREFIX);
+const rendererShotTab = argValue(SMOKE_TAB_PREFIX);
 const smokePhase = argValue(SMOKE_PHASE_PREFIX);
 const catalogPhase = smokePhase === 'read' ? 'read' : 'write';
 const timerPhase = smokePhase === 'recover' ? 'recover' : 'start';
@@ -174,6 +179,31 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.overviewClients, (_event, period: Period) =>
+    overview.listClientCards(period)
+  );
+  ipcMain.handle(IPC.overviewClient, (_event, id: string, period: Period) =>
+    overview.clientDetail(id, period)
+  );
+  ipcMain.handle(IPC.overviewEarningsByClient, (_event, period: Period) =>
+    overview.earningsByClient(period)
+  );
+  ipcMain.handle(IPC.overviewActivity, (_event, period: Period, clientId: string | null) =>
+    overview.activityByDay(period, clientId)
+  );
+  ipcMain.handle(IPC.overviewProjects, (_event, period: Period, clientId: string | null) =>
+    overview.listProjectCards(period, clientId)
+  );
+  ipcMain.handle(IPC.overviewProject, (_event, id: string, period: Period) =>
+    overview.projectDetail(id, period)
+  );
+  ipcMain.handle(IPC.overviewEarningsByTask, (_event, projectId: string, period: Period) =>
+    overview.earningsByTask(projectId, period)
+  );
+  ipcMain.handle(IPC.overviewCompleteProject, (_event, id: string, completed: boolean) =>
+    overview.setProjectCompleted(id, completed)
+  );
 
   ipcMain.handle(IPC.planList, (_event, filter: PlanFilter) => plan.listPlan(filter));
   ipcMain.handle(IPC.planSet, (_event, id: string, from: string | null, to: string | null) =>
@@ -300,7 +330,7 @@ function main(): void {
       // Экран обращается к базе через IPC сразу после появления, поэтому
       // соединение открывается до окна — как и в рабочем режиме.
       openDatabase();
-      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath);
+      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath, rendererShotTab);
       app.exit(ok ? 0 : 1);
       return;
     }

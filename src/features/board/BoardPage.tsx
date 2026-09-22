@@ -32,7 +32,7 @@ const DRAG_THRESHOLD = 4;
  * чтобы расставлять работу по своему усмотрению, и «сначала вот это» должно
  * пережить перезапуск.
  */
-export function BoardPage(): ReactElement {
+export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
   const { cards, filter, busy, error, load, setFilter, move, setBillable, dismissError } =
     useBoard();
 
@@ -46,7 +46,13 @@ export function BoardPage(): ReactElement {
   const columns = useRef(new Map<TaskStatus, HTMLElement>());
 
   useEffect(() => {
-    void load();
+    // Внутри карточки проекта показываем только его задачи, и выбор проекта
+    // там ни к чему: он уже сделан. Фильтр ставим до загрузки, иначе первый
+    // ответ пришёл бы со всеми проектами и экран моргнул бы чужими строками.
+    void (async () => {
+      if (lockedProjectId !== undefined) await setFilter({ projectId: lockedProjectId });
+      await load();
+    })();
     void Promise.all([api().projects.listAll(), api().tags.list()])
       .then(([projectRows, tagRows]) => {
         setProjects(projectRows);
@@ -132,20 +138,22 @@ export function BoardPage(): ReactElement {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <select
-          className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
-          value={filter.projectId ?? ''}
-          onChange={(event) =>
-            void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
-          }
-        >
-          <option value="">все проекты</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.clientName} · {project.name}
-            </option>
-          ))}
-        </select>
+        {lockedProjectId === undefined && (
+          <select
+            className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+            value={filter.projectId ?? ''}
+            onChange={(event) =>
+              void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
+            }
+          >
+            <option value="">все проекты</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.clientName} · {project.name}
+              </option>
+            ))}
+          </select>
+        )}
 
         <select
           className="w-44 rounded-lg border border-line bg-surface px-3 py-2 text-sm"

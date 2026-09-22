@@ -15,7 +15,14 @@ import {
   type StartTimerInput,
   type TaskInput,
   BoardCard,
+  ActivityRow,
+  ClientCard,
+  ClientDetail,
+  EarningSlice,
+  Period,
   PlanFilter,
+  ProjectCard,
+  ProjectDetail,
   PlanRow,
   BoardFilter,
   ProjectPickerRow,
@@ -69,6 +76,25 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  overview: {
+    clients: (period: Period) =>
+      ipcRenderer.invoke(IPC.overviewClients, period) as Promise<ClientCard[]>,
+    client: (id: string, period: Period) =>
+      ipcRenderer.invoke(IPC.overviewClient, id, period) as Promise<ClientDetail>,
+    earningsByClient: (period: Period) =>
+      ipcRenderer.invoke(IPC.overviewEarningsByClient, period) as Promise<EarningSlice[]>,
+    activity: (period: Period, clientId: string | null) =>
+      ipcRenderer.invoke(IPC.overviewActivity, period, clientId) as Promise<ActivityRow[]>,
+    projects: (period: Period, clientId: string | null) =>
+      ipcRenderer.invoke(IPC.overviewProjects, period, clientId) as Promise<ProjectCard[]>,
+    project: (id: string, period: Period) =>
+      ipcRenderer.invoke(IPC.overviewProject, id, period) as Promise<ProjectDetail>,
+    earningsByTask: (projectId: string, period: Period) =>
+      ipcRenderer.invoke(IPC.overviewEarningsByTask, projectId, period) as Promise<EarningSlice[]>,
+    setProjectCompleted: (id: string, completed: boolean) =>
+      ipcRenderer.invoke(IPC.overviewCompleteProject, id, completed) as Promise<ProjectRow>
   },
 
   plan: {

@@ -17,6 +17,12 @@ import {
 import { createTag, tagsBySession } from '../services/tags';
 import { listBoard, moveTask, setTaskTags } from '../services/board';
 import { listPlan, setTaskPlan } from '../services/plan';
+import {
+  clientDetail,
+  listClientCards,
+  listProjectCards,
+  setProjectCompleted
+} from '../services/overview';
 import { amountMinor } from '../../src/shared/money';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
@@ -75,7 +81,12 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       const client = catalog.createClient({
         name: 'ООО «Ромашка»',
         contact: 'anna@romashka.ru',
-        note: 'проверка сохранности данных'
+        note: 'проверка сохранности данных',
+        // Однопиксельный PNG: проверяем, что фото доезжает до базы и обратно.
+        avatar:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        links: 'https://example.com/repo\nhttps://example.com/макеты',
+        tagIds: [createTag('постоянный').id]
       });
       const project = catalog.createProject({
         clientId: client.id,
@@ -148,6 +159,20 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       report.clientId = client.id;
       report.projectId = project.id;
       report.taskId = task.id;
+      // Двухчасовой отрезок по задаче: без него сводки считали бы нули и
+      // проверяли сами себя. Ставка проекта 2500 ₽/ч, значит два часа — это
+      // 5000 ₽, и ровно это должно оказаться в карточке клиента.
+      createManualSession({
+        taskId: task.id,
+        projectId: null,
+        isBillable: true,
+        note: 'работа для сводки',
+        startedAt: Date.now() - 3 * 60 * 60_000,
+        endedAt: Date.now() - 60 * 60_000,
+        amount: '',
+        tagIds: []
+      });
+
       // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
@@ -221,6 +246,32 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       report.taggedTask = tagged?.tags.map((tag) => tag.name) ?? [];
       report.filteredByTag = byTag.map((card) => card.title);
 
+      // Сводки по клиентам и проектам: деньги и часы считаются из рабочих
+      // сессий, а фото, ссылки и теги клиента обязаны пережить перезапуск.
+      const clientCards = listClientCards('all');
+      const card = clientCards[0];
+      const detail = card === undefined ? null : clientDetail(card.id, 'all');
+      const projectCards = listProjectCards('all', null);
+      const projectCard = projectCards[0];
+
+      if (projectCard !== undefined) setProjectCompleted(projectCard.id, true);
+      const completed = listProjectCards('all', null)[0]?.completedAt !== null;
+      if (projectCard !== undefined) setProjectCompleted(projectCard.id, false);
+
+      report.overview = {
+        clients: clientCards.length,
+        projectsOfClient: card?.projectsCount ?? 0,
+        minutes: card?.minutes ?? 0,
+        amountMinor: card?.amountMinor ?? 0,
+        avatarKept: (detail?.avatar ?? '').startsWith('data:image/png'),
+        linksKept: (detail?.links ?? '').split('\n').length,
+        tagsKept: detail?.tags.map((tag) => tag.name) ?? [],
+        projectBillable: projectCard?.isBillable ?? false,
+        projectTasks: projectCard?.tasksCount ?? 0,
+        completedToggled: completed,
+        backToWork: listProjectCards('all', null)[0]?.completedAt === null
+      };
+
       report.clients = clients.length;
       report.projects = projects.length;
       report.tasks = tasks.length;
@@ -246,7 +297,19 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         planned[0] === 'Вторая: 2026-10-06..2026-10-06' &&
         planned[1] === 'Первая: 2026-10-05..2026-10-07' &&
         unplanned.includes('Третья') &&
-        sessionsOfPlanned.length === 0;
+        sessionsOfPlanned.length === 0 &&
+        clientCards.length === 1 &&
+        card?.projectsCount === 1 &&
+        card.minutes === 120 &&
+        card.amountMinor === 500000 &&
+        (detail?.avatar ?? '').startsWith('data:image/png') &&
+        detail?.links.split('\n').length === 2 &&
+        detail.tags[0]?.name === 'постоянный' &&
+        projectCards.length === 1 &&
+        projectCard?.isBillable === true &&
+        projectCard.tasksCount === 4 &&
+        completed &&
+        listProjectCards('all', null)[0]?.completedAt === null;
     }
   } catch (error) {
     report.ok = false;
@@ -396,7 +459,14 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
 
   try {
     if (phase === 'start') {
-      const client = catalog.createClient({ name: 'ИП Сидоров', contact: '', note: '' });
+      const client = catalog.createClient({
+        name: 'ИП Сидоров',
+        contact: '',
+        note: '',
+        avatar: null,
+        links: '',
+        tagIds: []
+      });
       const project = catalog.createProject({
         clientId: client.id,
         name: 'Мобильное приложение',
@@ -638,7 +708,8 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
  */
 export async function runRendererSmokeTest(
   reportPath: string,
-  shotPath?: string
+  shotPath?: string,
+  shotTab?: string
 ): Promise<boolean> {
   const report: Record<string, unknown> = {
     ok: false,
@@ -712,7 +783,9 @@ export async function runRendererSmokeTest(
           bridge: typeof window.solostudio === 'object' && window.solostudio !== null,
           mounted: root !== null && root.childElementCount > 0,
           heading: text.includes('SoloStudio'),
-          tabs: ['Время', 'Клиенты и задачи', 'Настройки'].filter((t) => text.includes(t)),
+          tabs: ['Время', 'Задачи', 'План', 'Клиенты', 'Проекты', 'Настройки'].filter((t) =>
+            text.includes(t)
+          ),
           counter: /\\d\\d:\\d\\d:\\d\\d/.test(text),
           weekColumns: ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].filter((d) => text.includes(d)),
           stepButtons: ['1 ч', '30 м', '15 м', '5 м'].filter((s) => text.includes(s)),
@@ -765,19 +838,33 @@ export async function runRendererSmokeTest(
           return document.body.innerText;
         };
 
-        const boardText = await open('Доска');
-        if (boardText === null) return { opened: false, columns: [], filters: [], plan: [] };
+        const tasksText = await open('Задачи');
+        if (tasksText === null) {
+          return { opened: false, columns: [], filters: [], plan: [], pages: [] };
+        }
 
         const planText = await open('План');
+        const clientsText = await open('Клиенты');
+        const projectsText = await open('Проекты');
+        // innerText отдаёт текст уже преобразованным: у заголовков стоит
+        // text-transform: uppercase, поэтому сравниваем без учёта регистра.
+        const has = (value, needle) =>
+          value !== null && value.toLowerCase().includes(needle.toLowerCase());
+        const pages = [
+          has(clientsText, 'Заработок по клиентам') ? 'клиенты' : '',
+          has(projectsText, 'заработано') ? 'проекты' : '',
+          has(tasksText, 'Список') ? 'задачи' : ''
+        ].filter((value) => value !== '');
 
         return {
           opened: true,
           columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
-            boardText.includes(c)
+            tasksText.includes(c)
           ),
           filters: ['все проекты', 'все теги', 'только оплачиваемые'].filter((f) =>
-            boardText.includes(f)
+            tasksText.includes(f)
           ),
+          pages,
           plan:
             planText === null
               ? []
@@ -786,17 +873,44 @@ export async function runRendererSmokeTest(
                 )
         };
       })()`
-    )) as { opened: boolean; columns: string[]; filters: string[]; plan: string[] };
+    )) as {
+      opened: boolean;
+      columns: string[];
+      filters: string[];
+      plan: string[];
+      pages: string[];
+    };
 
     report.board = boardProbe;
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась
     // или что блоки легли мимо делений. Делается по требованию, ключом
     // --smoke-shot, и в обычном прогоне самопроверки не участвует.
+    if (shotPath !== undefined && shotTab !== undefined) {
+      // Снимок нужной вкладки: проба перед этим обошла все, и без явного
+      // выбора картинка досталась бы последней из них.
+      //
+      // Вкладка задаётся номером, а не названием: кириллица в аргументах
+      // командной строки Windows доезжает искажённой, и сравнение с текстом
+      // кнопки не срабатывает.
+      const index = Number(shotTab);
+      report.shotTab = await window.webContents.executeJavaScript(
+        `(async () => {
+          const tabs = Array.from(document.querySelectorAll('nav button'));
+          const tab = tabs[${Number.isFinite(index) ? index : 0}];
+          if (tab) tab.click();
+          await new Promise((r) => setTimeout(r, 700));
+          return tab ? tab.textContent.trim() : 'вкладка не найдена';
+        })()`
+      );
+    }
+
     if (shotPath !== undefined) {
-      // Окно невидимое, и его поверхность обновляется лениво: без паузы
-      // снимок ловит предыдущий кадр — например, вкладку, открытую до
-      // последнего нажатия.
+      // Скрытое окно не рисует новых кадров: Chromium не композитит то, чего
+      // не видно, и снимок отдаёт кадр полуторасекундной давности. Поэтому
+      // на время съёмки окно показывается — без захвата фокуса, чтобы не
+      // отбирать клавиатуру у того, кто в это время работает.
+      window.showInactive();
       await new Promise((resolve) => setTimeout(resolve, 800));
       const image = await window.webContents.capturePage();
       writeFileSync(shotPath, image.toPNG());
@@ -807,13 +921,14 @@ export async function runRendererSmokeTest(
       probe.bridge &&
       probe.mounted &&
       probe.heading &&
-      probe.tabs.length === 3 &&
+      probe.tabs.length === 6 &&
       probe.counter &&
       probe.misplacedBlocks === 0 &&
       boardProbe.opened &&
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
       boardProbe.plan.length === 4 &&
+      boardProbe.pages.length === 3 &&
       probe.weekColumns.length === 7 &&
       probe.stepButtons.length === 4 &&
       probe.hourRuler &&
