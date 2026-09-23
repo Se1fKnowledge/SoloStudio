@@ -235,6 +235,11 @@ if (written.rateChange !== undefined) {
   printReport(written.rateChange);
 }
 
+if (written.finance !== undefined) {
+  console.log('    финансовые итоги (БТ3):');
+  printReport(written.finance);
+}
+
 console.log('    запуск 2 — читаю их в новом процессе');
 const read = runApp(
   executable,

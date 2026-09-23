@@ -22,6 +22,14 @@ import {
   Period,
   ProjectRateRow,
   RateChangeInput,
+  ExpenseInput,
+  ExpenseRow,
+  FinanceRange,
+  FinanceSummary,
+  MoneyInput,
+  MoneyRow,
+  PaymentRow,
+  ProjectEfficiency,
   RateChangePreview,
   PlanFilter,
   ProjectCard,
@@ -79,6 +87,27 @@ const api: SoloStudioApi = {
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksArchive, id, archived) as Promise<TaskRow>,
     listAll: () => ipcRenderer.invoke(IPC.tasksListAll) as Promise<TaskPickerRow[]>
+  },
+
+  finance: {
+    summary: (range: FinanceRange) =>
+      ipcRenderer.invoke(IPC.financeSummary, range) as Promise<FinanceSummary>,
+    incomeByDay: (range: FinanceRange) =>
+      ipcRenderer.invoke(IPC.financeIncome, range) as Promise<
+        { day: string; earnedMinor: number; minutes: number }[]
+      >,
+    efficiency: (range: FinanceRange) =>
+      ipcRenderer.invoke(IPC.financeEfficiency, range) as Promise<ProjectEfficiency[]>,
+    money: (range: FinanceRange, projectId: string | null) =>
+      ipcRenderer.invoke(IPC.financeMoney, range, projectId) as Promise<MoneyRow[]>,
+    saveExpense: (id: string | null, input: ExpenseInput) =>
+      ipcRenderer.invoke(IPC.financeSaveExpense, id, input) as Promise<ExpenseRow>,
+    removeExpense: (id: string) =>
+      ipcRenderer.invoke(IPC.financeRemoveExpense, id) as Promise<void>,
+    savePayment: (id: string | null, input: MoneyInput) =>
+      ipcRenderer.invoke(IPC.financeSavePayment, id, input) as Promise<PaymentRow>,
+    removePayment: (id: string) =>
+      ipcRenderer.invoke(IPC.financeRemovePayment, id) as Promise<void>
   },
 
   billing: {

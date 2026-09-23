@@ -3,19 +3,20 @@ import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
 import { ClientsPage } from './features/clients/ClientsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
+import { FinancePage } from './features/finance/FinancePage';
 import { TasksPage } from './features/tasks/TasksPage';
 import { TimerPage } from './features/timer/TimerPage';
 import { PlanPage } from './features/plan/PlanPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Версия 0.6.1: клиенты, проекты и задачи — отдельными экранами.
+ * Milestone M7: финансовый дашборд.
  *
  * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
- * клиенты и проекты со своими сводками, настройки. Отчёты клиенту и смена
- * тарифов с пересчётом приходят на M6–M8.
+ * клиенты и проекты со своими сводками, деньги, настройки. Отчёты клиенту
+ * приходят на M8.
  */
-type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'settings';
+type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'finance' | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
@@ -23,6 +24,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'plan', label: 'План' },
   { id: 'clients', label: 'Клиенты' },
   { id: 'projects', label: 'Проекты' },
+  { id: 'finance', label: 'Деньги' },
   { id: 'settings', label: 'Настройки' }
 ];
 
@@ -86,6 +88,7 @@ export function App(): ReactElement {
       {tab === 'plan' && <PlanPage />}
       {tab === 'clients' && <ClientsPage />}
       {tab === 'projects' && <ProjectsPage />}
+      {tab === 'finance' && <FinancePage />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );

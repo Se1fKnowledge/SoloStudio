@@ -156,6 +156,103 @@ export interface TaskPickerRow {
   clientName: string;
 }
 
+// ─────────────────────────────────────────────── финансы (БТ3)
+
+/** Границы периода, обе включительно, «ГГГГ-ММ-ДД». */
+export interface FinanceRange {
+  from: string;
+  to: string;
+}
+
+/** Итоги по одной валюте: складывать разные валюты система не берётся. */
+export interface FinanceBucket {
+  currency: string;
+  /** Стоимость учтённой работы. */
+  earnedMinor: number;
+  /** Деньги, которые действительно пришли. */
+  paidMinor: number;
+  /** Заработано, но ещё не оплачено. Считается по проектам. */
+  awaitingMinor: number;
+  /** Оплачено сверх заработанного — аванс или переплата. */
+  overpaidMinor: number;
+  expensesMinor: number;
+  /** Прибыль по начислению: заработано минус расходы. */
+  accrualProfitMinor: number;
+  /** Прибыль по деньгам: получено минус расходы. */
+  cashProfitMinor: number;
+  minutes: number;
+}
+
+export interface FinanceSummary {
+  from: string;
+  to: string;
+  buckets: FinanceBucket[];
+}
+
+/** Строка сравнения проектов (БТ3.7). */
+export interface ProjectEfficiency {
+  projectId: string;
+  name: string;
+  clientName: string;
+  currency: string;
+  completed: boolean;
+  minutes: number;
+  earnedMinor: number;
+  expensesMinor: number;
+  paidMinor: number;
+  profitMinor: number;
+  /** Сколько денег приносит час работы. */
+  perHourMinor: number;
+}
+
+export interface ExpenseRow {
+  id: string;
+  projectId: string;
+  title: string;
+  amountMinor: number;
+  currency: string;
+  spentOn: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface PaymentRow {
+  id: string;
+  projectId: string;
+  amountMinor: number;
+  currency: string;
+  paidOn: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface ExpenseInput {
+  projectId: string;
+  title: string;
+  amount: string;
+  spentOn: string;
+  note: string;
+}
+
+export interface MoneyInput {
+  projectId: string;
+  amount: string;
+  paidOn: string;
+  note: string;
+}
+
+/** Расход и поступление в одном списке. */
+export interface MoneyRow {
+  id: string;
+  kind: 'expense' | 'payment';
+  projectId: string;
+  title: string;
+  amountMinor: number;
+  currency: string;
+  day: string;
+  note: string;
+}
+
 // ─────────────────────────────────────────────── тарифы и пересчёт (БП1, БТ1.7)
 
 /** Запись в истории ставок проекта. */
@@ -452,6 +549,16 @@ export interface SoloStudioApi {
     /** Все незаархивированные задачи с контекстом — для выбора в таймере. */
     listAll(): Promise<TaskPickerRow[]>;
   };
+  finance: {
+    summary(range: FinanceRange): Promise<FinanceSummary>;
+    incomeByDay(range: FinanceRange): Promise<{ day: string; earnedMinor: number; minutes: number }[]>;
+    efficiency(range: FinanceRange): Promise<ProjectEfficiency[]>;
+    money(range: FinanceRange, projectId: string | null): Promise<MoneyRow[]>;
+    saveExpense(id: string | null, input: ExpenseInput): Promise<ExpenseRow>;
+    removeExpense(id: string): Promise<void>;
+    savePayment(id: string | null, input: MoneyInput): Promise<PaymentRow>;
+    removePayment(id: string): Promise<void>;
+  };
   billing: {
     /** Что изменится, если сменить тариф. Ничего не пишет. */
     previewRateChange(input: RateChangeInput): Promise<RateChangePreview>;
@@ -529,6 +636,14 @@ export const IPC = {
   tasksArchive: 'tasks:archive',
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
+  financeSummary: 'finance:summary',
+  financeIncome: 'finance:income',
+  financeEfficiency: 'finance:efficiency',
+  financeMoney: 'finance:money',
+  financeSaveExpense: 'finance:save-expense',
+  financeRemoveExpense: 'finance:remove-expense',
+  financeSavePayment: 'finance:save-payment',
+  financeRemovePayment: 'finance:remove-payment',
   billingPreviewRate: 'billing:preview-rate',
   billingApplyRate: 'billing:apply-rate',
   billingRateHistory: 'billing:rate-history',

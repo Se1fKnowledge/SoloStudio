@@ -19,6 +19,12 @@ import { listBoard, moveTask, setTaskTags } from '../services/board';
 import { listPlan, setTaskPlan } from '../services/plan';
 import { applyRateChange, listRateHistory, previewRateChange } from '../services/billing';
 import {
+  financeSummary,
+  projectEfficiency,
+  saveExpense,
+  savePayment
+} from '../services/finance';
+import {
   clientDetail,
   listClientCards,
   listProjectCards,
@@ -77,6 +83,62 @@ interface SmokeReport {
  * «сколько теперь стоит сделанное», и ни один из них не трогает отрезки,
  * попавшие в выданный отчёт или посчитанные человеком вручную.
  */
+
+/**
+ * Финансовые итоги (БТ3).
+ *
+ * Проверяется то, что легче всего перепутать: заработано — это стоимость
+ * работы, получено — пришедшие деньги, ожидает оплаты — разница, а прибыль
+ * считается дважды, по начислению и по деньгам. Если эти четыре числа
+ * поедут, ошибка попадёт прямо в счёт клиенту.
+ */
+function financeChecks(projectId: string): Record<string, unknown> {
+  const result: Record<string, unknown> = { ok: false };
+  const today = dayKey(Date.now());
+
+  saveExpense(null, {
+    projectId,
+    title: 'подписка на инструмент',
+    amount: '1500',
+    spentOn: today,
+    note: 'проверка расходов'
+  });
+  savePayment(null, {
+    projectId,
+    amount: '3000',
+    paidOn: today,
+    note: 'аванс'
+  });
+
+  const range = { from: addDays(today, -7), to: today };
+  const summary = financeSummary(range);
+  const bucket = summary.buckets[0];
+  const efficiency = projectEfficiency(range).find((row) => row.projectId === projectId);
+
+  result.bucket = bucket;
+  result.efficiency = efficiency;
+
+  if (bucket === undefined || efficiency === undefined) return result;
+
+  // Заработок за неделю — это отрезки из проверок тарифа: пересчитанный час
+  // по 1000 ₽, час с ручной ценой 999 ₽ и двухчасовой после пересчёта.
+  // Позавчерашний час по 2500 ₽ в неделю тоже попадает.
+  result.ok =
+    bucket.paidMinor === 300000 &&
+    bucket.expensesMinor === 150000 &&
+    bucket.earnedMinor === bucket.accrualProfitMinor + bucket.expensesMinor &&
+    bucket.cashProfitMinor === bucket.paidMinor - bucket.expensesMinor &&
+    // Ожидание оплаты — разница между заработанным и полученным, не меньше нуля.
+    bucket.awaitingMinor === Math.max(0, bucket.earnedMinor - bucket.paidMinor) &&
+    bucket.overpaidMinor === Math.max(0, bucket.paidMinor - bucket.earnedMinor) &&
+    // Отдача часа: заработок, делённый на часы.
+    efficiency.perHourMinor ===
+      Math.round((efficiency.earnedMinor * 60) / Math.max(1, efficiency.minutes)) &&
+    efficiency.profitMinor === efficiency.earnedMinor - efficiency.expensesMinor;
+
+  return result;
+}
+
 function rateChangeChecks(projectId: string, taskId: string): Record<string, unknown> {
   const result: Record<string, unknown> = { ok: false };
   const db = openDatabase();
@@ -308,6 +370,10 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       const rateChange = rateChangeChecks(project.id, task.id);
       report.rateChange = rateChange;
 
+      // Финансовые итоги (БТ3).
+      const finance = financeChecks(project.id);
+      report.finance = finance;
+
       // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
@@ -344,6 +410,7 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         task.fixedPriceMinor === 500000 &&
         // Смена тарифа (БП1) и отказы неверного плана (БТ1.13).
         rateChange.ok === true &&
+        finance.ok === true &&
         badRangeRejected &&
         halfPlanRejected;
     } else {

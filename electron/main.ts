@@ -14,6 +14,9 @@ import type {
   PlanFilter,
   Period,
   RateChangeInput,
+  FinanceRange,
+  ExpenseInput,
+  MoneyInput,
   TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
@@ -33,6 +36,7 @@ import * as board from './services/board';
 import * as plan from './services/plan';
 import * as overview from './services/overview';
 import * as billing from './services/billing';
+import * as finance from './services/finance';
 
 /**
  * Ключи запуска для самопроверок:
@@ -181,6 +185,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
+
+  ipcMain.handle(IPC.financeSummary, (_event, range: FinanceRange) =>
+    finance.financeSummary(range)
+  );
+  ipcMain.handle(IPC.financeIncome, (_event, range: FinanceRange) => finance.incomeByDay(range));
+  ipcMain.handle(IPC.financeEfficiency, (_event, range: FinanceRange) =>
+    finance.projectEfficiency(range)
+  );
+  ipcMain.handle(IPC.financeMoney, (_event, range: FinanceRange, projectId: string | null) =>
+    finance.moneyRows(range, projectId)
+  );
+  ipcMain.handle(IPC.financeSaveExpense, (_event, id: string | null, input: ExpenseInput) =>
+    finance.saveExpense(id, input)
+  );
+  ipcMain.handle(IPC.financeRemoveExpense, (_event, id: string) => finance.deleteExpense(id));
+  ipcMain.handle(IPC.financeSavePayment, (_event, id: string | null, input: MoneyInput) =>
+    finance.savePayment(id, input)
+  );
+  ipcMain.handle(IPC.financeRemovePayment, (_event, id: string) => finance.deletePayment(id));
 
   ipcMain.handle(IPC.billingPreviewRate, (_event, input: RateChangeInput) =>
     billing.previewRateChange(input)
