@@ -256,12 +256,57 @@ export const workSessions = sqliteTable(
       .default('draft'),
     /** Правился ли отрезок задним числом. */
     isEdited: integer('is_edited').notNull().default(0),
+    /**
+     * Выданный отчёт, в который попал отрезок. Заполняется вместе с
+     * состоянием `invoiced` и снимается вместе с ним при отзыве отчёта.
+     */
+    reportId: text('report_id').references(() => reports.id),
     createdAt: integer('created_at').notNull()
   },
   (table) => [
     index('work_sessions_task_idx').on(table.taskId),
     index('work_sessions_project_idx').on(table.projectId),
-    index('work_sessions_started_idx').on(table.startedAt)
+    index('work_sessions_started_idx').on(table.startedAt),
+    index('work_sessions_report_idx').on(table.reportId)
+  ]
+);
+
+/**
+ * Выданный клиенту отчёт (БТ4).
+ *
+ * Черновик отчёта в базе не хранится: он каждый раз собирается из отрезков.
+ * Запись появляется, только когда человек выдаёт отчёт клиенту, — и с этого
+ * момента документ заморожен. Его содержимое лежит снимком в `snapshot`:
+ * названия задач, их статусы и даже название проекта потом могут смениться,
+ * а выданный документ обязан остаться тем, что видел клиент.
+ *
+ * Номер — свой у каждого клиента, а не сквозной: сквозной номер сообщал бы
+ * заказчику, сколько отчётов выдано другим. Отозванный отчёт номер не
+ * освобождает, чтобы два разных документа не носили один номер.
+ */
+export const reports = sqliteTable(
+  'reports',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id),
+    number: integer('number').notNull(),
+    periodFrom: text('period_from').notNull(),
+    periodTo: text('period_to').notNull(),
+    issuedAt: integer('issued_at').notNull(),
+    /** Момент отзыва; отрезки отозванного отчёта возвращаются в работу. */
+    revokedAt: integer('revoked_at'),
+    /** Документ целиком, JSON. */
+    snapshot: text('snapshot').notNull(),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [
+    index('reports_project_idx').on(table.projectId),
+    index('reports_client_idx').on(table.clientId)
   ]
 );
 

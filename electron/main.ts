@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import { IPC, type AppInfo } from '../src/shared/ipc-api';
 import type {
@@ -17,6 +17,9 @@ import type {
   FinanceRange,
   ExpenseInput,
   MoneyInput,
+  ReportFormat,
+  ReportRequest,
+  ReportSource,
   TaskStatus
 } from '../src/shared/ipc-api';
 import { closeDatabase, databaseFile, openDatabase } from './db';
@@ -37,6 +40,8 @@ import * as plan from './services/plan';
 import * as overview from './services/overview';
 import * as billing from './services/billing';
 import * as finance from './services/finance';
+import * as reports from './services/reports';
+import { reportFileName, reportHtml, writeReportFile } from './services/report-export';
 
 /**
  * Ключи запуска для самопроверок:
@@ -145,6 +150,15 @@ function createWindow(): BrowserWindow {
  * Исключения превращаются в отказ промиса, и интерфейс показывает текст
  * ошибки — поэтому сообщения в сервисах написаны человеческим языком.
  */
+const EXPORT_FILTERS: Record<ReportFormat, { name: string; extensions: string[] }> = {
+  pdf: { name: 'PDF', extensions: ['pdf'] },
+  csv: { name: 'CSV — таблица с разделителем «;»', extensions: ['csv'] },
+  xlsx: { name: 'Книга Excel', extensions: ['xlsx'] }
+};
+
+/** Файлы отчётов, сохранённые за этот запуск. */
+const exportedFiles = new Set<string>();
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC.appInfo, () => collectAppInfo());
 
@@ -204,6 +218,43 @@ function registerIpcHandlers(): void {
     finance.savePayment(id, input)
   );
   ipcMain.handle(IPC.financeRemovePayment, (_event, id: string) => finance.deletePayment(id));
+
+  // ── отчёты клиенту (БТ4) ──
+  ipcMain.handle(IPC.reportsBuild, (_event, request: ReportRequest) => reports.buildReport(request));
+  ipcMain.handle(IPC.reportsHtml, (_event, source: ReportSource) =>
+    reportHtml(reports.resolveSource(source))
+  );
+  ipcMain.handle(IPC.reportsIssue, (_event, request: ReportRequest) => reports.issueReport(request));
+  ipcMain.handle(IPC.reportsList, (_event, projectId: string | null) =>
+    reports.listReports(projectId)
+  );
+  ipcMain.handle(IPC.reportsGet, (_event, reportId: string) => reports.getReport(reportId));
+  ipcMain.handle(IPC.reportsRevoke, (_event, reportId: string) => reports.revokeReport(reportId));
+  ipcMain.handle(
+    IPC.reportsExport,
+    async (event, source: ReportSource, format: ReportFormat): Promise<string | null> => {
+      // Документ собирается здесь, а не берётся из интерфейса: в файл
+      // уходит ровно то, что лежит в базе.
+      const document = reports.resolveSource(source);
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: 'Сохранить отчёт',
+        defaultPath: join(app.getPath('documents'), reportFileName(document, format)),
+        filters: [EXPORT_FILTERS[format]]
+      };
+      const choice =
+        owner === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(owner, options);
+      if (choice.canceled || choice.filePath === undefined) return null;
+      await writeReportFile(document, format, choice.filePath);
+      exportedFiles.add(choice.filePath);
+      return choice.filePath;
+    }
+  );
+  // Показать можно только файл, который приложение само только что сохранило:
+  // произвольный путь из интерфейса сюда не пропускается.
+  ipcMain.handle(IPC.reportsReveal, (_event, path: string) => {
+    if (exportedFiles.has(path)) shell.showItemInFolder(path);
+  });
 
   ipcMain.handle(IPC.billingPreviewRate, (_event, input: RateChangeInput) =>
     billing.previewRateChange(input)
@@ -327,6 +378,9 @@ function main(): void {
   });
 
   app.on('window-all-closed', () => {
+    // В самопроверке выходом управляет сам прогон: скрытое окно печати PDF,
+    // закрывшись, иначе уронило бы приложение посреди проверки вместе с базой.
+    if (isSmokeRun) return;
     if (process.platform !== 'darwin') app.quit();
   });
 
@@ -350,7 +404,7 @@ function main(): void {
     }
 
     if (catalogReportPath !== undefined) {
-      const ok = runCatalogSmokeTest(catalogReportPath, catalogPhase);
+      const ok = await runCatalogSmokeTest(catalogReportPath, catalogPhase);
       app.exit(ok ? 0 : 1);
       return;
     }

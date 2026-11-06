@@ -4,19 +4,27 @@ import type { AppInfo } from '@shared/ipc-api';
 import { ClientsPage } from './features/clients/ClientsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 import { FinancePage } from './features/finance/FinancePage';
+import { ReportsPage } from './features/reports/ReportsPage';
 import { TasksPage } from './features/tasks/TasksPage';
 import { TimerPage } from './features/timer/TimerPage';
 import { PlanPage } from './features/plan/PlanPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M7: финансовый дашборд.
+ * Milestone M8: отчёты клиенту и выгрузка в PDF, CSV и Excel.
  *
  * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
- * клиенты и проекты со своими сводками, деньги, настройки. Отчёты клиенту
- * приходят на M8.
+ * клиенты и проекты со своими сводками, деньги, отчёты клиенту, настройки.
  */
-type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'finance' | 'settings';
+type Tab =
+  | 'timer'
+  | 'tasks'
+  | 'plan'
+  | 'clients'
+  | 'projects'
+  | 'finance'
+  | 'reports'
+  | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
@@ -25,6 +33,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'clients', label: 'Клиенты' },
   { id: 'projects', label: 'Проекты' },
   { id: 'finance', label: 'Деньги' },
+  { id: 'reports', label: 'Отчёты' },
   { id: 'settings', label: 'Настройки' }
 ];
 
@@ -89,6 +98,7 @@ export function App(): ReactElement {
       {tab === 'clients' && <ClientsPage />}
       {tab === 'projects' && <ProjectsPage />}
       {tab === 'finance' && <FinancePage />}
+      {tab === 'reports' && <ReportsPage />}
       {tab === 'settings' && <SettingsPanel />}
     </div>
   );

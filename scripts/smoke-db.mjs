@@ -240,6 +240,11 @@ if (written.finance !== undefined) {
   printReport(written.finance);
 }
 
+if (written.reports !== undefined) {
+  console.log('    отчёты клиенту (БТ4):');
+  printReport(written.reports);
+}
+
 console.log('    запуск 2 — читаю их в новом процессе');
 const read = runApp(
   executable,
@@ -252,6 +257,9 @@ printReport(read);
 // Одна задача из проверки каталога и три с доски.
 if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 4) {
   fail('Фаза 2: после перезапуска данные не совпали с ожидаемыми.');
+}
+if (read.reportsAfterRestart?.list?.join(',') !== '2:выдан,1:отозван') {
+  fail('Фаза 2: выданные отчёты не пережили перезапуск.');
 }
 if (read.boardAfterRestart?.todo?.[0] !== 'Третья' || read.boardAfterRestart?.doing?.[0] !== 'Первая') {
   fail('Фаза 2: порядок карточек на доске не пережил перезапуск.');

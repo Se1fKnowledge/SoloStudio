@@ -253,6 +253,109 @@ export interface MoneyRow {
   note: string;
 }
 
+// ─────────────────────────────────────────────── отчёты клиенту (БТ4)
+
+/** Что попадает в отчёт: проект, период и нужно ли показывать неоплачиваемое. */
+export interface ReportRequest {
+  projectId: string;
+  range: FinanceRange;
+  /**
+   * Показывать ли неоплачиваемую работу (по нулевой цене). По умолчанию
+   * нет: «бесплатные» часы в документе клиенту — решение человека, а не
+   * системы.
+   */
+  includeNonBillable: boolean;
+}
+
+/** Сумма в одной валюте. Разные валюты не складываются. */
+export interface ReportTotal {
+  currency: string;
+  amountMinor: number;
+}
+
+/** Одна работа — учтённый отрезок времени. */
+export interface ReportWork {
+  sessionId: string;
+  /** День начала, «ГГГГ-ММ-ДД». */
+  day: string;
+  startedAt: number;
+  endedAt: number;
+  minutes: number;
+  /** Описание работы — примечание к отрезку. */
+  note: string;
+  rateMinorPerHour: number | null;
+  amountMinor: number;
+  currency: string;
+  isBillable: boolean;
+  /** Внесено руками, а не засечено таймером: в документе это видно. */
+  isManual: boolean;
+  /** Правилось задним числом (в том числе пересчётом тарифа). */
+  isEdited: boolean;
+}
+
+/** Задача отчёта со своими работами. */
+export interface ReportTask {
+  /** null — работа по проекту без задачи. */
+  taskId: string | null;
+  title: string;
+  /** Статус на момент сборки; у выданного отчёта — на момент выдачи. */
+  status: TaskStatus | null;
+  minutes: number;
+  totals: ReportTotal[];
+  works: ReportWork[];
+}
+
+/** Документ отчёта: черновик или выданный. */
+export interface ReportDocument {
+  /** null — черновик, ещё не выданный клиенту. */
+  reportId: string | null;
+  number: number | null;
+  issuedAt: number | null;
+  revokedAt: number | null;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+  from: string;
+  to: string;
+  includeNonBillable: boolean;
+  tasks: ReportTask[];
+  minutes: number;
+  totals: ReportTotal[];
+  /**
+   * Отрезки периода, уже выставленные другим отчётом. В этот документ они
+   * не входят: дважды выставить одну и ту же работу нельзя.
+   */
+  excluded: { count: number; minutes: number; reportNumbers: number[] };
+  /** Идёт ли сейчас таймер по этому проекту: незакрытый отрезок в отчёт не попадает. */
+  hasActiveSession: boolean;
+  /** Когда документ собран. */
+  builtAt: number;
+}
+
+/** Строка списка выданных отчётов. */
+export interface ReportListRow {
+  id: string;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+  number: number;
+  from: string;
+  to: string;
+  issuedAt: number;
+  revokedAt: number | null;
+  minutes: number;
+  totals: ReportTotal[];
+}
+
+export type ReportFormat = 'pdf' | 'csv' | 'xlsx';
+
+export const REPORT_FORMATS: readonly ReportFormat[] = ['pdf', 'csv', 'xlsx'];
+
+/** Откуда брать документ для показа и выгрузки. */
+export type ReportSource =
+  | { kind: 'draft'; request: ReportRequest }
+  | { kind: 'issued'; reportId: string };
+
 // ─────────────────────────────────────────────── тарифы и пересчёт (БП1, БТ1.7)
 
 /** Запись в истории ставок проекта. */
@@ -450,6 +553,8 @@ export interface SessionRow {
   source: 'timer' | 'manual';
   state: 'draft' | 'confirmed' | 'invoiced';
   isEdited: number;
+  /** Выданный отчёт, в который попал отрезок. */
+  reportId: string | null;
   createdAt: number;
 }
 
@@ -559,6 +664,22 @@ export interface SoloStudioApi {
     savePayment(id: string | null, input: MoneyInput): Promise<PaymentRow>;
     removePayment(id: string): Promise<void>;
   };
+  reports: {
+    /** Собрать черновик отчёта. Ничего не пишет. */
+    build(request: ReportRequest): Promise<ReportDocument>;
+    /** Документ в виде HTML — тот же, что уходит в PDF. */
+    html(source: ReportSource): Promise<string>;
+    /** Выдать отчёт клиенту: отрезки замораживаются. */
+    issue(request: ReportRequest): Promise<ReportDocument>;
+    list(projectId: string | null): Promise<ReportListRow[]>;
+    get(reportId: string): Promise<ReportDocument>;
+    /** Отозвать отчёт: отрезки возвращаются в работу, номер не освобождается. */
+    revoke(reportId: string): Promise<void>;
+    /** Сохранить файл. Возвращает путь или null, если человек передумал. */
+    export(source: ReportSource, format: ReportFormat): Promise<string | null>;
+    /** Показать сохранённый файл в папке. */
+    reveal(path: string): Promise<void>;
+  };
   billing: {
     /** Что изменится, если сменить тариф. Ничего не пишет. */
     previewRateChange(input: RateChangeInput): Promise<RateChangePreview>;
@@ -644,6 +765,14 @@ export const IPC = {
   financeRemoveExpense: 'finance:remove-expense',
   financeSavePayment: 'finance:save-payment',
   financeRemovePayment: 'finance:remove-payment',
+  reportsBuild: 'reports:build',
+  reportsHtml: 'reports:html',
+  reportsIssue: 'reports:issue',
+  reportsList: 'reports:list',
+  reportsGet: 'reports:get',
+  reportsRevoke: 'reports:revoke',
+  reportsExport: 'reports:export',
+  reportsReveal: 'reports:reveal',
   billingPreviewRate: 'billing:preview-rate',
   billingApplyRate: 'billing:apply-rate',
   billingRateHistory: 'billing:rate-history',

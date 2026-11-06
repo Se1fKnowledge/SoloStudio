@@ -1,11 +1,11 @@
 import { app, BrowserWindow } from 'electron';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase } from '.';
 import { workSessions } from './schema';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
 import * as timer from '../services/timer';
 import {
@@ -24,6 +24,14 @@ import {
   saveExpense,
   savePayment
 } from '../services/finance';
+import {
+  buildReport,
+  getReport,
+  issueReport,
+  listReports,
+  revokeReport
+} from '../services/reports';
+import { reportHtml, writeReportFile } from '../services/report-export';
 import {
   clientDetail,
   listClientCards,
@@ -136,6 +144,194 @@ function financeChecks(projectId: string): Record<string, unknown> {
       Math.round((efficiency.earnedMinor * 60) / Math.max(1, efficiency.minutes)) &&
     efficiency.profitMinor === efficiency.earnedMinor - efficiency.expensesMinor;
 
+  return result;
+}
+
+/**
+ * Отчёты клиенту (БТ4) — сценарий M8.
+ *
+ * Проверяется путь отчёта целиком: черновик считает ровно ту работу, что
+ * лежит в базе, и ничего не меняет; три формата выгрузки действительно
+ * записываются; выдача замораживает отрезки и не даёт выставить их второй
+ * раз; отзыв возвращает их в работу, а номер не освобождает.
+ */
+async function reportChecks(projectId: string, taskId: string): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = { ok: false };
+  const db = openDatabase();
+  const today = dayKey(Date.now());
+  const range = { from: addDays(today, -7), to: today };
+  const request = { projectId, range, includeNonBillable: false };
+
+  // Ожидание считается прямо по базе, мимо службы отчётов.
+  const inRange = db
+    .select()
+    .from(workSessions)
+    .where(
+      and(
+        eq(workSessions.projectId, projectId),
+        isNotNull(workSessions.endedAt),
+        gte(workSessions.startedAt, startOfDay(range.from)),
+        lte(workSessions.startedAt, endOfDay(range.to))
+      )
+    )
+    .all();
+  const open = inRange.filter((row) => row.state !== 'invoiced' && row.isBillable === 1);
+  const expectedAmount = open.reduce((sum, row) => sum + row.amountMinor, 0);
+  const expectedMinutes = open.reduce((sum, row) => sum + row.minutes, 0);
+  const alreadyInvoiced = inRange.filter((row) => row.state === 'invoiced').length;
+  const stateOf = (id: string): string | undefined =>
+    db.select().from(workSessions).where(eq(workSessions.id, id)).get()?.state;
+
+  // 1. Черновик ничего не меняет в базе.
+  const statesBefore = inRange.map((row) => row.state).join(',');
+  const draft = buildReport(request);
+  const works = draft.tasks.flatMap((task) => task.works);
+  const statesAfter = inRange.map((row) => stateOf(row.id)).join(',');
+
+  result.draft = {
+    works: works.length,
+    expectedWorks: open.length,
+    amount: draft.totals[0]?.amountMinor ?? 0,
+    expectedAmount,
+    minutes: draft.minutes,
+    excluded: draft.excluded.count,
+    task: draft.tasks[0]?.title ?? null,
+    status: draft.tasks[0]?.status ?? null
+  };
+  const draftOk =
+    works.length === open.length &&
+    works.length > 0 &&
+    draft.totals.length === 1 &&
+    draft.totals[0]?.amountMinor === expectedAmount &&
+    draft.minutes === expectedMinutes &&
+    draft.excluded.count === alreadyInvoiced &&
+    draft.projectName === 'Корпоративный сайт' &&
+    draft.tasks[0]?.taskId === taskId &&
+    draft.tasks[0]?.status === 'todo' &&
+    // Ручной ввод виден в документе (БП4).
+    works.every((work) => work.isManual) &&
+    statesBefore === statesAfter;
+
+  // 2. Выгрузка во все три формата.
+  const dir = app.getPath('userData');
+  const csvPath = join(dir, 'report.csv');
+  const xlsxPath = join(dir, 'report.xlsx');
+  const pdfPath = join(dir, 'report.pdf');
+  await writeReportFile(draft, 'csv', csvPath);
+  await writeReportFile(draft, 'xlsx', xlsxPath);
+  await writeReportFile(draft, 'pdf', pdfPath);
+
+  const csv = readFileSync(csvPath, 'utf8');
+  const csvLines = csv.split('\r\n').filter((line) => line !== '');
+  const xlsx = readFileSync(xlsxPath);
+  const pdf = readFileSync(pdfPath);
+  result.files = {
+    csvLines: csvLines.length,
+    csvBom: csv.charCodeAt(0) === 0xfeff,
+    xlsxBytes: xlsx.length,
+    pdfBytes: pdf.length
+  };
+  const filesOk =
+    csv.charCodeAt(0) === 0xfeff &&
+    // Заголовок, по строке на работу и строка итога.
+    csvLines.length === works.length + 2 &&
+    (csvLines[0] ?? '').includes('Описание работы;') &&
+    csv.includes('Вёрстка главной страницы') &&
+    xlsx.subarray(0, 2).toString('latin1') === 'PK' &&
+    xlsx.readUInt32LE(xlsx.length - 22) === 0x06054b50 &&
+    pdf.subarray(0, 5).toString('latin1') === '%PDF-' &&
+    statSync(pdfPath).size > 2000;
+
+  // Текст из базы не превращается в разметку документа.
+  const hostile = reportHtml({
+    ...draft,
+    tasks: draft.tasks.map((task) => ({
+      ...task,
+      works: task.works.map((work) => ({ ...work, note: '<script>alert(1)</script>' }))
+    }))
+  });
+  const escaped = !hostile.includes('<script>') && hostile.includes('&lt;script&gt;');
+
+  // 3. Выдача замораживает работу.
+  const issued = issueReport(request);
+  const frozen = db
+    .select()
+    .from(workSessions)
+    .where(eq(workSessions.reportId, issued.reportId ?? ''))
+    .all();
+  let editBlocked = false;
+  const sample = frozen[0];
+  if (sample !== undefined) {
+    try {
+      updateSession(sample.id, {
+        taskId: sample.taskId,
+        projectId: sample.projectId,
+        isBillable: true,
+        note: 'попытка правки',
+        startedAt: sample.startedAt,
+        endedAt: sample.endedAt ?? sample.startedAt + 60_000,
+        amount: '',
+        tagIds: []
+      });
+    } catch {
+      editBlocked = true;
+    }
+  }
+  const second = buildReport(request);
+  let doubleIssueBlocked = false;
+  try {
+    issueReport(request);
+  } catch {
+    doubleIssueBlocked = true;
+  }
+  result.issued = {
+    number: issued.number,
+    frozen: frozen.length,
+    editBlocked,
+    secondDraftTasks: second.tasks.length,
+    secondExcluded: second.excluded,
+    doubleIssueBlocked
+  };
+  const issueOk =
+    issued.number === 1 &&
+    frozen.length === works.length &&
+    frozen.every((row) => row.state === 'invoiced') &&
+    editBlocked &&
+    second.tasks.length === 0 &&
+    second.excluded.count === alreadyInvoiced + works.length &&
+    second.excluded.reportNumbers.join(',') === '1' &&
+    doubleIssueBlocked;
+
+  // 4. Отзыв возвращает работу и не освобождает номер.
+  revokeReport(issued.reportId ?? '');
+  const released = db
+    .select()
+    .from(workSessions)
+    .where(eq(workSessions.reportId, issued.reportId ?? ''))
+    .all().length;
+  const back = frozen.map((row) => stateOf(row.id));
+  const reissued = issueReport(request);
+  const list = listReports(projectId);
+  const revokedDoc = getReport(issued.reportId ?? '');
+  result.revoke = {
+    released,
+    back,
+    reissuedNumber: reissued.number,
+    list: list.map((row) => `${row.number}:${row.revokedAt === null ? 'выдан' : 'отозван'}`)
+  };
+  const revokeOk =
+    released === 0 &&
+    back.every((state) => state === 'confirmed') &&
+    reissued.number === 2 &&
+    list.length === 2 &&
+    list[0]?.number === 2 &&
+    list[0]?.revokedAt === null &&
+    list[1]?.revokedAt !== null &&
+    revokedDoc.revokedAt !== null &&
+    reportHtml(revokedDoc).includes('Отозван');
+
+  result.checks = { draftOk, filesOk, escaped, issueOk, revokeOk };
+  result.ok = draftOk && filesOk && escaped && issueOk && revokeOk;
   return result;
 }
 
@@ -260,7 +456,10 @@ function rateChangeChecks(projectId: string, taskId: string): Record<string, unk
   return result;
 }
 
-export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read'): boolean {
+export async function runCatalogSmokeTest(
+  reportPath: string,
+  phase: 'write' | 'read'
+): Promise<boolean> {
   const report: Record<string, unknown> = {
     ok: false,
     phase,
@@ -374,6 +573,11 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
       const finance = financeChecks(project.id);
       report.finance = finance;
 
+      // Отчёты клиенту (БТ4): после денег, потому что выдача замораживает
+      // отрезки, а проверкам тарифа и итогов нужны живые.
+      const reportsCheck = await reportChecks(project.id, task.id);
+      report.reports = reportsCheck;
+
       // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
@@ -411,6 +615,7 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         // Смена тарифа (БП1) и отказы неверного плана (БТ1.13).
         rateChange.ok === true &&
         finance.ok === true &&
+        reportsCheck.ok === true &&
         badRangeRejected &&
         halfPlanRejected;
     } else {
@@ -478,6 +683,36 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         backToWork: listProjectCards('all', null)[0]?.completedAt === null
       };
 
+      // Выданные отчёты после перезапуска: оба на месте, отозванный помечен,
+      // а отрезки действующего по-прежнему заморожены.
+      const issuedReports = listReports(null);
+      const activeReport = issuedReports[0];
+      const activeDoc = activeReport === undefined ? null : getReport(activeReport.id);
+      const activeWorks = activeDoc?.tasks.reduce((sum, item) => sum + item.works.length, 0) ?? 0;
+      const frozenAfterRestart =
+        activeReport === undefined
+          ? []
+          : openDatabase()
+              .select()
+              .from(workSessions)
+              .where(eq(workSessions.reportId, activeReport.id))
+              .all();
+      report.reportsAfterRestart = {
+        list: issuedReports.map(
+          (row) => `${row.number}:${row.revokedAt === null ? 'выдан' : 'отозван'}`
+        ),
+        works: activeWorks,
+        frozen: frozenAfterRestart.length
+      };
+      const reportsKept =
+        issuedReports.length === 2 &&
+        activeReport?.number === 2 &&
+        activeReport.revokedAt === null &&
+        issuedReports[1]?.revokedAt !== null &&
+        activeWorks > 0 &&
+        frozenAfterRestart.length === activeWorks &&
+        frozenAfterRestart.every((row) => row.state === 'invoiced');
+
       report.clients = clients.length;
       report.projects = projects.length;
       report.tasks = tasks.length;
@@ -520,7 +755,8 @@ export function runCatalogSmokeTest(reportPath: string, phase: 'write' | 'read')
         projectCard?.isBillable === true &&
         projectCard.tasksCount === 4 &&
         completed &&
-        listProjectCards('all', null)[0]?.completedAt === null;
+        listProjectCards('all', null)[0]?.completedAt === null &&
+        reportsKept;
     }
   } catch (error) {
     report.ok = false;
@@ -1051,12 +1287,29 @@ export async function runRendererSmokeTest(
 
         const tasksText = await open('Задачи');
         if (tasksText === null) {
-          return { opened: false, columns: [], filters: [], plan: [], pages: [] };
+          return { opened: false, columns: [], filters: [], plan: [], pages: [], preview: null };
         }
 
         const planText = await open('План');
         const clientsText = await open('Клиенты');
         const projectsText = await open('Проекты');
+        const reportsText = await open('Отчёты');
+        // Предпросмотр отчёта — фрейм с документом: он должен получить HTML
+        // и занять место на экране, а не схлопнуться в полоску.
+        const frame = document.querySelector('iframe[title="Предпросмотр отчёта"]');
+        const preview = frame === null
+          ? {
+              found: false,
+              html: 0,
+              height: 0,
+              emptyHint: (reportsText ?? '').includes('Отчёт строится по проекту')
+            }
+          : {
+              found: true,
+              emptyHint: false,
+              html: (frame.getAttribute('srcdoc') ?? '').length,
+              height: Math.round(frame.getBoundingClientRect().height)
+            };
         // innerText отдаёт текст уже преобразованным: у заголовков стоит
         // text-transform: uppercase, поэтому сравниваем без учёта регистра.
         const has = (value, needle) =>
@@ -1064,11 +1317,13 @@ export async function runRendererSmokeTest(
         const pages = [
           has(clientsText, 'Заработок по клиентам') ? 'клиенты' : '',
           has(projectsText, 'заработано') ? 'проекты' : '',
-          has(tasksText, 'Список') ? 'задачи' : ''
+          has(tasksText, 'Список') ? 'задачи' : '',
+          has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : ''
         ].filter((value) => value !== '');
 
         return {
           opened: true,
+          preview,
           columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
             tasksText.includes(c)
           ),
@@ -1090,6 +1345,7 @@ export async function runRendererSmokeTest(
       filters: string[];
       plan: string[];
       pages: string[];
+      preview: { found: boolean; html: number; height: number; emptyHint: boolean } | null;
     };
 
     report.board = boardProbe;
@@ -1139,7 +1395,11 @@ export async function runRendererSmokeTest(
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
       boardProbe.plan.length === 4 &&
-      boardProbe.pages.length === 3 &&
+      boardProbe.pages.length === 4 &&
+      // На пустой базе вместо документа — объяснение, с чего начать.
+      (boardProbe.preview?.found === true
+        ? boardProbe.preview.html > 0 && boardProbe.preview.height > 200
+        : boardProbe.preview?.emptyHint === true) &&
       probe.weekColumns.length === 7 &&
       probe.stepButtons.length === 4 &&
       probe.hourRuler &&

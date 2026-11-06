@@ -3,7 +3,13 @@ import { api } from '@/api';
 import { useToday } from '@/clock';
 import { formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
-import { addDays, humanDay, startOfWeek } from '@shared/dates';
+import { humanDay } from '@shared/dates';
+import {
+  PERIOD_PRESETS as PRESETS,
+  PERIOD_PRESET_RU as PRESET_RU,
+  rangeFor,
+  type PeriodPreset as Preset
+} from '@shared/periods';
 import { Bars, Donut } from '@shared/ui/Charts';
 import { plainButton, smallButton } from '@shared/ui/Field';
 import type {
@@ -13,18 +19,6 @@ import type {
   ProjectEfficiency
 } from '@shared/ipc-api';
 import { MoneyForm } from './MoneyForm';
-
-type Preset = 'day' | 'week' | 'month' | 'year' | 'custom';
-
-const PRESET_RU: Record<Preset, string> = {
-  day: 'день',
-  week: 'неделя',
-  month: 'месяц',
-  year: 'год',
-  custom: 'свой период'
-};
-
-const PRESETS: Preset[] = ['day', 'week', 'month', 'year', 'custom'];
 
 /**
  * Финансовый дашборд (БТ3).
@@ -324,26 +318,6 @@ function Card({
       {hint !== undefined && <div className="mt-0.5 text-[11px] text-ink-3">{hint}</div>}
     </div>
   );
-}
-
-/** Границы периода по выбранной кнопке. Свой период задаётся руками. */
-function rangeFor(preset: Preset, today: string): FinanceRange {
-  if (preset === 'day') return { from: today, to: today };
-  if (preset === 'week') {
-    const start = startOfWeek(today);
-    return { from: start, to: addDays(start, 6) };
-  }
-  if (preset === 'year') {
-    const year = today.slice(0, 4);
-    return { from: `${year}-01-01`, to: `${year}-12-31` };
-  }
-  if (preset === 'month') {
-    const month = today.slice(0, 7);
-    // Последний день месяца не вычисляем: тридцать первое подходит всегда,
-    // потому что сравнение идёт по строкам, а дат «2026-02-31» не бывает.
-    return { from: `${month}-01`, to: `${month}-31` };
-  }
-  return { from: today, to: today };
 }
 
 function message(cause: unknown): string {

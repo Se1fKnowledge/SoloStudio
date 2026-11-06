@@ -29,6 +29,11 @@ import {
   MoneyInput,
   MoneyRow,
   PaymentRow,
+  ReportDocument,
+  ReportFormat,
+  ReportListRow,
+  ReportRequest,
+  ReportSource,
   ProjectEfficiency,
   RateChangePreview,
   PlanFilter,
@@ -108,6 +113,21 @@ const api: SoloStudioApi = {
       ipcRenderer.invoke(IPC.financeSavePayment, id, input) as Promise<PaymentRow>,
     removePayment: (id: string) =>
       ipcRenderer.invoke(IPC.financeRemovePayment, id) as Promise<void>
+  },
+
+  reports: {
+    build: (request: ReportRequest) =>
+      ipcRenderer.invoke(IPC.reportsBuild, request) as Promise<ReportDocument>,
+    html: (source: ReportSource) => ipcRenderer.invoke(IPC.reportsHtml, source) as Promise<string>,
+    issue: (request: ReportRequest) =>
+      ipcRenderer.invoke(IPC.reportsIssue, request) as Promise<ReportDocument>,
+    list: (projectId: string | null) =>
+      ipcRenderer.invoke(IPC.reportsList, projectId) as Promise<ReportListRow[]>,
+    get: (reportId: string) => ipcRenderer.invoke(IPC.reportsGet, reportId) as Promise<ReportDocument>,
+    revoke: (reportId: string) => ipcRenderer.invoke(IPC.reportsRevoke, reportId) as Promise<void>,
+    export: (source: ReportSource, format: ReportFormat) =>
+      ipcRenderer.invoke(IPC.reportsExport, source, format) as Promise<string | null>,
+    reveal: (path: string) => ipcRenderer.invoke(IPC.reportsReveal, path) as Promise<void>
   },
 
   billing: {
