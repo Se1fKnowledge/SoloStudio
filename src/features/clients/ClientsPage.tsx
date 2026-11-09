@@ -17,6 +17,7 @@ import {
 } from '@shared/ipc-api';
 import { ClientForm } from '../catalog/forms';
 import { TagDots } from '../tags/TagPicker';
+import { FinancePage } from '../finance/FinancePage';
 
 /**
  * Клиенты: список, сводка по заработку и карточка конкретного клиента.
@@ -210,6 +211,8 @@ function ClientCardView({
   const [detail, setDetail] = useState<ClientDetail | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [editing, setEditing] = useState(false);
+  /** Карточка клиента или его деньги — тот же экран, что «Деньги», по клиенту. */
+  const [view, setView] = useState<'card' | 'money'>('card');
 
   function reload(): void {
     void Promise.all([api().overview.client(id, period), api().overview.activity(period, id)])
@@ -238,86 +241,112 @@ function ClientCardView({
         <button className={smallButton} onClick={onBack}>
           ← к списку
         </button>
-        <PeriodPicker period={period} onChange={onPeriod} />
+        <span className="text-sm font-medium">{detail.name}</span>
+        <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
+          {(
+            [
+              ['card', 'Карточка'],
+              ['money', 'Деньги']
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setView(id)}
+              className={`rounded px-3 py-1 text-xs ${
+                view === id
+                  ? 'bg-accent/15 font-medium text-accent'
+                  : 'text-ink-2 hover:bg-surface-2'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {view === 'card' && <PeriodPicker period={period} onChange={onPeriod} />}
         <button className={`${plainButton} ml-auto`} onClick={() => setEditing(true)}>
           править
         </button>
       </div>
 
-      <section className="flex flex-wrap items-start gap-4 rounded-app border border-line bg-surface p-5">
-        <Avatar name={detail.name} avatar={detail.avatar} size={72} />
+      {view === 'money' && <FinancePage scope={{ clientId: id, projectId: null }} />}
+      {view === 'card' && (
+        <>
+          <section className="flex flex-wrap items-start gap-4 rounded-app border border-line bg-surface p-5">
+            <Avatar name={detail.name} avatar={detail.avatar} size={72} />
 
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold">{detail.name}</h1>
-          {detail.tags.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {detail.tags.map((tag) => (
-                <span
-                  key={tag.id}
-                  className="rounded-full px-2 py-0.5 text-[11px] text-white"
-                  style={{ backgroundColor: tag.colour }}
-                >
-                  {tag.name}
-                </span>
-              ))}
-            </div>
-          )}
-          {detail.contact !== '' && <p className="mt-2 text-sm text-ink-2">{detail.contact}</p>}
-          {detail.note !== '' && (
-            <p className="mt-2 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>
-          )}
-          {links.length > 0 && (
-            <ul className="mt-2 space-y-0.5 text-sm">
-              {links.map((link) => (
-                // Ссылки открываются в системном браузере: обработчик окна
-                // в главном процессе уводит чужие адреса наружу.
-                <li key={link}>
-                  <a className="text-accent hover:underline" href={link}>
-                    {link}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="text-right">
-          <div className="font-mono text-lg">{formatMinor(totalAmount, currency)}</div>
-          <div className="text-xs text-ink-3">
-            {formatMinutes(totalMinutes)} за {PERIOD_RU[period]}
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-app border border-line bg-surface">
-        <header className="border-b border-line px-4 py-2 text-xs text-ink-3">
-          проекты клиента
-        </header>
-        {detail.projects.length === 0 && (
-          <p className="px-4 py-6 text-center text-sm text-ink-3">Проектов пока нет.</p>
-        )}
-        {detail.projects.map((project) => (
-          <div
-            key={project.id}
-            className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0"
-          >
-            <span className="min-w-0 flex-1 truncate text-sm">
-              {project.name}
-              {project.completedAt !== null && (
-                <span className="ml-2 text-xs text-ok">завершён</span>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-lg font-semibold">{detail.name}</h1>
+              {detail.tags.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {detail.tags.map((tag) => (
+                    <span
+                      key={tag.id}
+                      className="rounded-full px-2 py-0.5 text-[11px] text-white"
+                      style={{ backgroundColor: tag.colour }}
+                    >
+                      {tag.name}
+                    </span>
+                  ))}
+                </div>
               )}
-            </span>
-            <span className="w-24 text-right font-mono text-sm">
-              {formatMinutes(project.minutes)}
-            </span>
-            <span className="w-28 text-right font-mono text-sm">
-              {formatMinor(project.amountMinor, project.currency)}
-            </span>
-          </div>
-        ))}
-      </section>
+              {detail.contact !== '' && <p className="mt-2 text-sm text-ink-2">{detail.contact}</p>}
+              {detail.note !== '' && (
+                <p className="mt-2 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>
+              )}
+              {links.length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-sm">
+                  {links.map((link) => (
+                    // Ссылки открываются в системном браузере: обработчик окна
+                    // в главном процессе уводит чужие адреса наружу.
+                    <li key={link}>
+                      <a className="text-accent hover:underline" href={link}>
+                        {link}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
-      <ActivityTable rows={activity} />
+            <div className="text-right">
+              <div className="font-mono text-lg">{formatMinor(totalAmount, currency)}</div>
+              <div className="text-xs text-ink-3">
+                {formatMinutes(totalMinutes)} за {PERIOD_RU[period]}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-app border border-line bg-surface">
+            <header className="border-b border-line px-4 py-2 text-xs text-ink-3">
+              проекты клиента
+            </header>
+            {detail.projects.length === 0 && (
+              <p className="px-4 py-6 text-center text-sm text-ink-3">Проектов пока нет.</p>
+            )}
+            {detail.projects.map((project) => (
+              <div
+                key={project.id}
+                className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0"
+              >
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {project.name}
+                  {project.completedAt !== null && (
+                    <span className="ml-2 text-xs text-ok">завершён</span>
+                  )}
+                </span>
+                <span className="w-24 text-right font-mono text-sm">
+                  {formatMinutes(project.minutes)}
+                </span>
+                <span className="w-28 text-right font-mono text-sm">
+                  {formatMinor(project.amountMinor, project.currency)}
+                </span>
+              </div>
+            ))}
+          </section>
+
+          <ActivityTable rows={activity} />
+        </>
+      )}
 
       {editing && (
         <ClientForm
@@ -356,7 +385,9 @@ function PeriodPicker({
           key={value}
           onClick={() => onChange(value)}
           className={`rounded px-2.5 py-1 text-xs ${
-            period === value ? 'bg-accent/15 font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
+            period === value
+              ? 'bg-accent/15 font-medium text-accent'
+              : 'text-ink-2 hover:bg-surface-2'
           }`}
         >
           {PERIOD_RU[value]}

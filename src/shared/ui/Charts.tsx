@@ -155,3 +155,106 @@ export function Bars({ slices }: { slices: Slice[] }): ReactElement {
     </ul>
   );
 }
+
+export interface ColumnSeries {
+  id: string;
+  label: string;
+  /** Итог ряда за весь период — для легенды. */
+  hint: string;
+}
+
+export interface ColumnPart {
+  seriesId: string;
+  value: number;
+}
+
+export interface Column {
+  key: string;
+  /** Подпись под столбцом; пустая строка — без подписи. */
+  label: string;
+  /** Подсказка при наведении: начало столбца и его итог. */
+  title: string;
+  parts: ColumnPart[];
+}
+
+/**
+ * Столбцы с долями рядов: доход по часам, дням, неделям или месяцам,
+ * разложенный по проектам или задачам.
+ *
+ * Цвет ряда — по его месту в списке рядов, как и в кольце: ряды приходят
+ * отсортированными по заработку, поэтому один проект на обеих диаграммах
+ * одного цвета. Столбцы на div-ах, а не на SVG: ширина делится между ними
+ * поровну сама, а подсказку даёт обычный title.
+ */
+export function StackedColumns({
+  series,
+  columns,
+  height = 160
+}: {
+  series: ColumnSeries[];
+  columns: Column[];
+  height?: number;
+}): ReactElement {
+  const colour = new Map(series.map((row, index) => [row.id, sliceColour(index)]));
+  const max = columns.reduce(
+    (acc, column) =>
+      Math.max(
+        acc,
+        column.parts.reduce((sum, part) => sum + part.value, 0)
+      ),
+    0
+  );
+
+  return (
+    <div>
+      <div className="flex items-end gap-px" style={{ height }}>
+        {columns.map((column) => {
+          const total = column.parts.reduce((sum, part) => sum + part.value, 0);
+          return (
+            <div
+              key={column.key}
+              title={column.title}
+              className="flex h-full min-w-0 flex-1 flex-col-reverse rounded-t-sm hover:bg-surface-2"
+            >
+              {max > 0 &&
+                total > 0 &&
+                column.parts.map((part) => (
+                  <div
+                    key={part.seriesId}
+                    style={{
+                      height: `${(part.value / max) * 100}%`,
+                      backgroundColor: colour.get(part.seriesId) ?? 'var(--ss-line)'
+                    }}
+                  />
+                ))}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 flex gap-px border-t border-line pt-1">
+        {columns.map((column) => (
+          <div
+            key={column.key}
+            className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center text-[10px] text-ink-3"
+          >
+            {column.label}
+          </div>
+        ))}
+      </div>
+
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {series.length === 0 && <li className="text-ink-3">пока нечего показать</li>}
+        {series.map((row) => (
+          <li key={row.id} className="flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: colour.get(row.id) }}
+            />
+            <span className="max-w-[12rem] truncate">{row.label}</span>
+            <span className="text-ink-3">{row.hint}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

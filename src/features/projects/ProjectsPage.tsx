@@ -18,6 +18,7 @@ import {
 } from '@shared/ipc-api';
 import { BoardPage } from '../board/BoardPage';
 import { PlanPage } from '../plan/PlanPage';
+import { FinancePage } from '../finance/FinancePage';
 import { ProjectForm, TaskForm } from '../catalog/forms';
 import { RateChangeDialog } from './RateChangeDialog';
 import { useToday } from '@/clock';
@@ -150,14 +151,15 @@ function spanText(card: ProjectCard): string {
   return left === right ? left : `${left} — ${right}`;
 }
 
-type Inner = 'overview' | 'tasks' | 'board' | 'plan' | 'dashboard';
+type Inner = 'overview' | 'tasks' | 'board' | 'plan' | 'dashboard' | 'money';
 
 const INNER_TABS: { id: Inner; label: string }[] = [
   { id: 'overview', label: 'Обзор' },
   { id: 'tasks', label: 'Задачи' },
   { id: 'board', label: 'Доска' },
   { id: 'plan', label: 'Таймлайн' },
-  { id: 'dashboard', label: 'Сводка' }
+  { id: 'dashboard', label: 'Сводка' },
+  { id: 'money', label: 'Деньги' }
 ];
 
 function ProjectCardView({
@@ -295,6 +297,7 @@ function ProjectCardView({
 
       {tab === 'board' && <BoardPage lockedProjectId={id} />}
       {tab === 'plan' && <PlanPage lockedProjectId={id} />}
+      {tab === 'money' && <FinancePage scope={{ clientId: null, projectId: id }} />}
 
       {tab === 'dashboard' && (
         <div className="grid min-h-0 flex-1 gap-4 overflow-auto lg:grid-cols-2">

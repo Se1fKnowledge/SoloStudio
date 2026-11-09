@@ -1,14 +1,31 @@
-import { and, asc, desc, eq, gte, isNotNull, lte } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lte,
+  type Column,
+  type SQL
+} from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, expenses, payments, projects, workSessions } from '../db/schema';
+import { clients, expenses, payments, projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
 import { parseMinor } from '../../src/shared/money';
-import { dayKey, startOfDay } from '../../src/shared/dates';
+import { addDays, dayKey, startOfDay, startOfWeek } from '../../src/shared/dates';
 import type {
   ExpenseInput,
   ExpenseRow,
   FinanceRange,
+  FinanceScope,
   FinanceSummary,
+  IncomeByCurrency,
+  IncomeChart,
+  IncomePart,
+  IncomeSeries,
+  IncomeStep,
   MoneyInput,
   MoneyRow,
   PaymentRow,
@@ -31,9 +48,14 @@ import type {
  *
  * Валюты не складываются: итоги считаются отдельно по каждой. Конвертации в
  * спецификации нет, а посчитанный втихую курс исказил бы все цифры сразу.
+ *
+ * Каждый расчёт принимает область (`FinanceScope`): все деньги, деньги одного
+ * клиента или одного проекта. Экран один и тот же и в приложении целиком, и в
+ * карточках клиента и проекта, поэтому и расчёт один — с фильтром.
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function bounds(range: FinanceRange): { from: number; to: number } {
   if (!DATE.test(range.from) || !DATE.test(range.to)) {
@@ -41,8 +63,91 @@ function bounds(range: FinanceRange): { from: number; to: number } {
   }
   if (range.to < range.from) throw new Error('Конец периода раньше начала');
   // Конец включительный: период «по тридцатое» должен захватить весь день.
-  return { from: startOfDay(range.from), to: startOfDay(range.to) + 24 * 60 * 60 * 1000 - 1 };
+  return { from: startOfDay(range.from), to: startOfDay(range.to) + DAY_MS - 1 };
 }
+
+// ─────────────────────────────────────────────── область
+
+/**
+ * Проекты, попадающие в область. null — все: тогда в счёт идёт и работа без
+ * проекта, которой в области клиента или проекта по определению нет.
+ */
+function scopedProjectIds(scope: FinanceScope): string[] | null {
+  const db = openDatabase();
+  if (scope.projectId !== null) {
+    const project = db.select().from(projects).where(eq(projects.id, scope.projectId)).get();
+    if (!project) throw new Error('Проект не найден');
+    return [project.id];
+  }
+  if (scope.clientId !== null) {
+    const client = db.select().from(clients).where(eq(clients.id, scope.clientId)).get();
+    if (!client) throw new Error('Клиент не найден');
+    return db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.clientId, scope.clientId))
+      .all()
+      .map((row) => row.id);
+  }
+  return null;
+}
+
+/**
+ * Условие «запись относится к одному из проектов». Пустой список проектов —
+ * у клиента их ещё нет — означает «ни одной записи», а не «все».
+ */
+function inProjects(column: Column, ids: string[] | null): SQL | undefined {
+  if (ids === null) return undefined;
+  return inArray(column, ids.length === 0 ? ['—'] : ids);
+}
+
+function sessionsIn(range: FinanceRange, ids: string[] | null) {
+  const span = bounds(range);
+  return openDatabase()
+    .select({ session: workSessions, taskTitle: tasks.title, projectName: projects.name })
+    .from(workSessions)
+    .leftJoin(tasks, eq(workSessions.taskId, tasks.id))
+    .leftJoin(projects, eq(workSessions.projectId, projects.id))
+    .where(
+      and(
+        isNotNull(workSessions.endedAt),
+        gte(workSessions.startedAt, span.from),
+        lte(workSessions.startedAt, span.to),
+        inProjects(workSessions.projectId, ids)
+      )
+    )
+    .all();
+}
+
+function paymentsIn(range: FinanceRange, ids: string[] | null) {
+  return openDatabase()
+    .select()
+    .from(payments)
+    .where(
+      and(
+        gte(payments.paidOn, range.from),
+        lte(payments.paidOn, range.to),
+        inProjects(payments.projectId, ids)
+      )
+    )
+    .all();
+}
+
+function expensesIn(range: FinanceRange, ids: string[] | null) {
+  return openDatabase()
+    .select()
+    .from(expenses)
+    .where(
+      and(
+        gte(expenses.spentOn, range.from),
+        lte(expenses.spentOn, range.to),
+        inProjects(expenses.projectId, ids)
+      )
+    )
+    .all();
+}
+
+// ─────────────────────────────────────────────── итоги
 
 interface Bucket {
   currency: string;
@@ -57,33 +162,11 @@ function emptyBucket(currency: string): Bucket {
 }
 
 /** Итоги за период, раздельно по валютам. */
-export function financeSummary(range: FinanceRange): FinanceSummary {
-  const db = openDatabase();
-  const span = bounds(range);
-
-  const sessions = db
-    .select()
-    .from(workSessions)
-    .where(
-      and(
-        isNotNull(workSessions.endedAt),
-        gte(workSessions.startedAt, span.from),
-        lte(workSessions.startedAt, span.to)
-      )
-    )
-    .all();
-
-  const paymentRows = db
-    .select()
-    .from(payments)
-    .where(and(gte(payments.paidOn, range.from), lte(payments.paidOn, range.to)))
-    .all();
-
-  const expenseRows = db
-    .select()
-    .from(expenses)
-    .where(and(gte(expenses.spentOn, range.from), lte(expenses.spentOn, range.to)))
-    .all();
+export function financeSummary(range: FinanceRange, scope: FinanceScope): FinanceSummary {
+  const ids = scopedProjectIds(scope);
+  const sessionRows = sessionsIn(range, ids);
+  const paymentRows = paymentsIn(range, ids);
+  const expenseRows = expensesIn(range, ids);
 
   const buckets = new Map<string, Bucket>();
   const take = (currency: string): Bucket => {
@@ -92,7 +175,7 @@ export function financeSummary(range: FinanceRange): FinanceSummary {
     return found;
   };
 
-  for (const session of sessions) {
+  for (const { session } of sessionRows) {
     const bucket = take(session.currency);
     bucket.minutes += session.minutes;
     if (session.isBillable === 1) bucket.earnedMinor += session.amountMinor;
@@ -102,7 +185,26 @@ export function financeSummary(range: FinanceRange): FinanceSummary {
 
   // Ожидание оплаты считается по проектам, а не по общей сумме: переплата по
   // одному проекту не должна прятать долг по другому.
-  const awaiting = awaitingByProject(span, range);
+  const awaiting = new Map<string, { awaiting: number; overpaid: number }>();
+  const perProject = new Map<string, { currency: string; earned: number; paid: number }>();
+  const projectEntry = (id: string, currency: string) => {
+    const found = perProject.get(id) ?? { currency, earned: 0, paid: 0 };
+    perProject.set(id, found);
+    return found;
+  };
+  for (const { session } of sessionRows) {
+    if (session.projectId === null || session.isBillable !== 1) continue;
+    projectEntry(session.projectId, session.currency).earned += session.amountMinor;
+  }
+  for (const payment of paymentRows) {
+    projectEntry(payment.projectId, payment.currency).paid += payment.amountMinor;
+  }
+  for (const entry of perProject.values()) {
+    const sum = awaiting.get(entry.currency) ?? { awaiting: 0, overpaid: 0 };
+    sum.awaiting += Math.max(0, entry.earned - entry.paid);
+    sum.overpaid += Math.max(0, entry.paid - entry.earned);
+    awaiting.set(entry.currency, sum);
+  }
 
   return {
     from: range.from,
@@ -119,81 +221,136 @@ export function financeSummary(range: FinanceRange): FinanceSummary {
   };
 }
 
-function awaitingByProject(
-  span: { from: number; to: number },
-  range: FinanceRange
-): Map<string, { awaiting: number; overpaid: number }> {
-  const db = openDatabase();
-  const result = new Map<string, { awaiting: number; overpaid: number }>();
+// ─────────────────────────────────────────────── доход по шкале
 
-  const projectRows = db.select().from(projects).all();
-  for (const project of projectRows) {
-    const earned = db
-      .select()
-      .from(workSessions)
-      .where(
-        and(
-          eq(workSessions.projectId, project.id),
-          isNotNull(workSessions.endedAt),
-          gte(workSessions.startedAt, span.from),
-          lte(workSessions.startedAt, span.to)
-        )
-      )
-      .all()
-      .reduce((sum, row) => sum + (row.isBillable === 1 ? row.amountMinor : 0), 0);
+/** Больше столбцов на экране не разобрать, а запрос «по часам за год» — явная ошибка. */
+const MAX_COLUMNS = 400;
 
-    const paid = db
-      .select()
-      .from(payments)
-      .where(
-        and(
-          eq(payments.projectId, project.id),
-          gte(payments.paidOn, range.from),
-          lte(payments.paidOn, range.to)
-        )
-      )
-      .all()
-      .reduce((sum, row) => sum + row.amountMinor, 0);
+const pad = (value: number): string => String(value).padStart(2, '0');
 
-    if (earned === 0 && paid === 0) continue;
-
-    const entry = result.get(project.currency) ?? { awaiting: 0, overpaid: 0 };
-    entry.awaiting += Math.max(0, earned - paid);
-    entry.overpaid += Math.max(0, paid - earned);
-    result.set(project.currency, entry);
-  }
-
-  return result;
+/** Начало столбца, в который попадает момент. */
+function columnKey(ms: number, step: IncomeStep): string {
+  const day = dayKey(ms);
+  if (step === 'hour') return `${day}T${pad(new Date(ms).getHours())}`;
+  if (step === 'week') return startOfWeek(day);
+  if (step === 'month') return day.slice(0, 7);
+  return day;
 }
 
-/** Доход по дням за период — для полос на дашборде. */
-export function incomeByDay(range: FinanceRange): { day: string; earnedMinor: number; minutes: number }[] {
-  const db = openDatabase();
-  const span = bounds(range);
+/** Все столбцы шкалы по порядку, включая пустые: шкала сплошная. */
+function columnKeys(range: FinanceRange, step: IncomeStep): string[] {
+  const keys: string[] = [];
+  const push = (key: string): void => {
+    if (keys[keys.length - 1] !== key) keys.push(key);
+    if (keys.length > MAX_COLUMNS) {
+      throw new Error('Слишком мелкий шаг для такого длинного периода — выберите шаг крупнее');
+    }
+  };
 
-  const rows = db
-    .select()
-    .from(workSessions)
-    .where(
-      and(
-        isNotNull(workSessions.endedAt),
-        gte(workSessions.startedAt, span.from),
-        lte(workSessions.startedAt, span.to)
-      )
-    )
-    .all();
-
-  const byDay = new Map<string, { day: string; earnedMinor: number; minutes: number }>();
-  for (const row of rows) {
-    const key = dayKey(row.startedAt);
-    const entry = byDay.get(key) ?? { day: key, earnedMinor: 0, minutes: 0 };
-    entry.minutes += row.minutes;
-    if (row.isBillable === 1) entry.earnedMinor += row.amountMinor;
-    byDay.set(key, entry);
+  if (step === 'month') {
+    let year = Number(range.from.slice(0, 4));
+    let month = Number(range.from.slice(5, 7));
+    const last = range.to.slice(0, 7);
+    for (;;) {
+      const key = `${year}-${pad(month)}`;
+      push(key);
+      if (key >= last) break;
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+    return keys;
   }
 
-  return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  for (let day = range.from; day <= range.to; day = addDays(day, 1)) {
+    if (step === 'hour') {
+      for (let hour = 0; hour < 24; hour += 1) push(`${day}T${pad(hour)}`);
+    } else {
+      push(step === 'week' ? startOfWeek(day) : day);
+    }
+  }
+  return keys;
 }
+
+/**
+ * Доход за период по шкале.
+ *
+ * Ряды — проекты, а в области одного проекта — его задачи: внутри проекта
+ * делить его самого не на что. Отрезок целиком относится к столбцу, в
+ * котором начался, — так же, как его относят к периоду итоги и отчёт
+ * клиенту, иначе суммы столбцов разошлись бы с итогом. Минуты считаются по
+ * всей работе, деньги — только по оплачиваемой.
+ */
+export function incomeChart(
+  range: FinanceRange,
+  scope: FinanceScope,
+  step: IncomeStep
+): IncomeChart {
+  const ids = scopedProjectIds(scope);
+  const keys = columnKeys(range, step);
+  const index = new Map(keys.map((key, i) => [key, i]));
+  const byTask = scope.projectId !== null;
+
+  interface Draft {
+    series: Map<string, IncomeSeries>;
+    columns: Map<string, IncomePart>[];
+  }
+  const currencies = new Map<string, Draft>();
+
+  for (const { session, taskTitle, projectName } of sessionsIn(range, ids)) {
+    const column = index.get(columnKey(session.startedAt, step));
+    if (column === undefined) continue;
+
+    const draft = currencies.get(session.currency) ?? {
+      series: new Map<string, IncomeSeries>(),
+      columns: keys.map(() => new Map<string, IncomePart>())
+    };
+    currencies.set(session.currency, draft);
+
+    const id = (byTask ? session.taskId : session.projectId) ?? '';
+    const label = byTask ? (taskTitle ?? 'без задачи') : (projectName ?? 'без проекта');
+    const amount = session.isBillable === 1 ? session.amountMinor : 0;
+
+    const series = draft.series.get(id) ?? { id, label, amountMinor: 0, minutes: 0 };
+    series.amountMinor += amount;
+    series.minutes += session.minutes;
+    draft.series.set(id, series);
+
+    const cell = draft.columns[column];
+    if (cell === undefined) continue;
+    const part = cell.get(id) ?? { seriesId: id, amountMinor: 0, minutes: 0 };
+    part.amountMinor += amount;
+    part.minutes += session.minutes;
+    cell.set(id, part);
+  }
+
+  const result: IncomeByCurrency[] = [...currencies.entries()].map(([currency, draft]) => {
+    // Ряды по убыванию заработка (при равенстве — времени): так цвета рядов
+    // совпадают с цветами долей в кольце рядом.
+    const series = [...draft.series.values()].sort(
+      (a, b) => b.amountMinor - a.amountMinor || b.minutes - a.minutes
+    );
+    const order = new Map(series.map((row, i) => [row.id, i]));
+    return {
+      currency,
+      series,
+      columns: draft.columns.map((cell) =>
+        [...cell.values()].sort(
+          (a, b) => (order.get(a.seriesId) ?? 0) - (order.get(b.seriesId) ?? 0)
+        )
+      )
+    };
+  });
+
+  const total = (row: IncomeByCurrency): number =>
+    row.series.reduce((sum, series) => sum + series.amountMinor, 0);
+
+  return { step, keys, currencies: result.sort((a, b) => total(b) - total(a)) };
+}
+
+// ─────────────────────────────────────────────── сравнение проектов
 
 /**
  * Сравнение проектов (БТ3.7).
@@ -202,61 +359,34 @@ export function incomeByDay(range: FinanceRange): { day: string; earnedMinor: nu
  * фиксированной суммой ставки нет вовсе, и сравнивать проекты по тарифу
  * бессмысленно, а по фактической отдаче часа — осмысленно.
  */
-export function projectEfficiency(range: FinanceRange): ProjectEfficiency[] {
+export function projectEfficiency(range: FinanceRange, scope: FinanceScope): ProjectEfficiency[] {
   const db = openDatabase();
-  const span = bounds(range);
+  const ids = scopedProjectIds(scope);
 
   const rows = db
     .select({ project: projects, clientName: clients.name })
     .from(projects)
     .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(inProjects(projects.id, ids))
     .all();
+
+  const sessionRows = sessionsIn(range, ids);
+  const paymentRows = paymentsIn(range, ids);
+  const expenseRows = expensesIn(range, ids);
 
   return rows
     .map((row) => {
-      const sessions = db
-        .select()
-        .from(workSessions)
-        .where(
-          and(
-            eq(workSessions.projectId, row.project.id),
-            isNotNull(workSessions.endedAt),
-            gte(workSessions.startedAt, span.from),
-            lte(workSessions.startedAt, span.to)
-          )
-        )
-        .all();
-
-      const minutes = sessions.reduce((sum, session) => sum + session.minutes, 0);
-      const earnedMinor = sessions.reduce(
-        (sum, session) => sum + (session.isBillable === 1 ? session.amountMinor : 0),
+      const own = sessionRows.filter(({ session }) => session.projectId === row.project.id);
+      const minutes = own.reduce((sum, { session }) => sum + session.minutes, 0);
+      const earnedMinor = own.reduce(
+        (sum, { session }) => sum + (session.isBillable === 1 ? session.amountMinor : 0),
         0
       );
-
-      const expensesMinor = db
-        .select()
-        .from(expenses)
-        .where(
-          and(
-            eq(expenses.projectId, row.project.id),
-            gte(expenses.spentOn, range.from),
-            lte(expenses.spentOn, range.to)
-          )
-        )
-        .all()
+      const expensesMinor = expenseRows
+        .filter((expense) => expense.projectId === row.project.id)
         .reduce((sum, expense) => sum + expense.amountMinor, 0);
-
-      const paidMinor = db
-        .select()
-        .from(payments)
-        .where(
-          and(
-            eq(payments.projectId, row.project.id),
-            gte(payments.paidOn, range.from),
-            lte(payments.paidOn, range.to)
-          )
-        )
-        .all()
+      const paidMinor = paymentRows
+        .filter((payment) => payment.projectId === row.project.id)
         .reduce((sum, payment) => sum + payment.amountMinor, 0);
 
       return {
@@ -274,21 +404,26 @@ export function projectEfficiency(range: FinanceRange): ProjectEfficiency[] {
         perHourMinor: minutes === 0 ? 0 : Math.round((earnedMinor * 60) / minutes)
       };
     })
-    .filter((row) => row.minutes > 0 || row.earnedMinor > 0 || row.expensesMinor > 0 || row.paidMinor > 0)
+    .filter(
+      (row) => row.minutes > 0 || row.earnedMinor > 0 || row.expensesMinor > 0 || row.paidMinor > 0
+    )
     .sort((a, b) => b.perHourMinor - a.perHourMinor);
 }
 
 // ─────────────────────────────────────────────── расходы и поступления
 
-export function listExpenses(range: FinanceRange, projectId: string | null): ExpenseRow[] {
-  const db = openDatabase();
-  const conditions = [gte(expenses.spentOn, range.from), lte(expenses.spentOn, range.to)];
-  if (projectId !== null) conditions.push(eq(expenses.projectId, projectId));
-
-  return db
+export function listExpenses(range: FinanceRange, scope: FinanceScope): ExpenseRow[] {
+  const ids = scopedProjectIds(scope);
+  return openDatabase()
     .select()
     .from(expenses)
-    .where(and(...conditions))
+    .where(
+      and(
+        gte(expenses.spentOn, range.from),
+        lte(expenses.spentOn, range.to),
+        inProjects(expenses.projectId, ids)
+      )
+    )
     .orderBy(desc(expenses.spentOn), asc(expenses.title))
     .all() as ExpenseRow[];
 }
@@ -342,15 +477,18 @@ export function deleteExpense(id: string): void {
   openDatabase().delete(expenses).where(eq(expenses.id, id)).run();
 }
 
-export function listPayments(range: FinanceRange, projectId: string | null): PaymentRow[] {
-  const db = openDatabase();
-  const conditions = [gte(payments.paidOn, range.from), lte(payments.paidOn, range.to)];
-  if (projectId !== null) conditions.push(eq(payments.projectId, projectId));
-
-  return db
+export function listPayments(range: FinanceRange, scope: FinanceScope): PaymentRow[] {
+  const ids = scopedProjectIds(scope);
+  return openDatabase()
     .select()
     .from(payments)
-    .where(and(...conditions))
+    .where(
+      and(
+        gte(payments.paidOn, range.from),
+        lte(payments.paidOn, range.to),
+        inProjects(payments.projectId, ids)
+      )
+    )
     .orderBy(desc(payments.paidOn))
     .all() as PaymentRow[];
 }
@@ -400,8 +538,8 @@ export function deletePayment(id: string): void {
 }
 
 /** Общий тип для строк списка денег — расход и поступление показываются рядом. */
-export function moneyRows(range: FinanceRange, projectId: string | null): MoneyRow[] {
-  const expenseRows = listExpenses(range, projectId).map((row) => ({
+export function moneyRows(range: FinanceRange, scope: FinanceScope): MoneyRow[] {
+  const expenseRows = listExpenses(range, scope).map((row) => ({
     id: row.id,
     kind: 'expense' as const,
     projectId: row.projectId,
@@ -412,7 +550,7 @@ export function moneyRows(range: FinanceRange, projectId: string | null): MoneyR
     note: row.note
   }));
 
-  const paymentRows = listPayments(range, projectId).map((row) => ({
+  const paymentRows = listPayments(range, scope).map((row) => ({
     id: row.id,
     kind: 'payment' as const,
     projectId: row.projectId,

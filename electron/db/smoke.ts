@@ -20,6 +20,8 @@ import { listPlan, setTaskPlan } from '../services/plan';
 import { applyRateChange, listRateHistory, previewRateChange } from '../services/billing';
 import {
   financeSummary,
+  incomeChart,
+  moneyRows,
   projectEfficiency,
   saveExpense,
   savePayment
@@ -39,6 +41,7 @@ import {
   setProjectCompleted
 } from '../services/overview';
 import { amountMinor } from '../../src/shared/money';
+import { WHOLE_SCOPE } from '../../src/shared/ipc-api';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
 import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
 import { sliceForDay } from '../../src/shared/grid';
@@ -100,7 +103,7 @@ interface SmokeReport {
  * считается дважды, по начислению и по деньгам. Если эти четыре числа
  * поедут, ошибка попадёт прямо в счёт клиенту.
  */
-function financeChecks(projectId: string): Record<string, unknown> {
+function financeChecks(projectId: string, clientId: string, taskId: string): Record<string, unknown> {
   const result: Record<string, unknown> = { ok: false };
   const today = dayKey(Date.now());
 
@@ -119,9 +122,11 @@ function financeChecks(projectId: string): Record<string, unknown> {
   });
 
   const range = { from: addDays(today, -7), to: today };
-  const summary = financeSummary(range);
+  const summary = financeSummary(range, WHOLE_SCOPE);
   const bucket = summary.buckets[0];
-  const efficiency = projectEfficiency(range).find((row) => row.projectId === projectId);
+  const efficiency = projectEfficiency(range, WHOLE_SCOPE).find(
+    (row) => row.projectId === projectId
+  );
 
   result.bucket = bucket;
   result.efficiency = efficiency;
@@ -144,6 +149,61 @@ function financeChecks(projectId: string): Record<string, unknown> {
       Math.round((efficiency.earnedMinor * 60) / Math.max(1, efficiency.minutes)) &&
     efficiency.profitMinor === efficiency.earnedMinor - efficiency.expensesMinor;
 
+  // Область (0.9.2): у единственного клиента и его единственного проекта
+  // итоги обязаны совпасть с общими — вся работа здесь их.
+  const clientScope = { clientId, projectId: null };
+  const projectScope = { clientId: null, projectId };
+  const byClient = financeSummary(range, clientScope).buckets[0];
+  const byProject = financeSummary(range, projectScope).buckets[0];
+  const sameAsWhole = (row: typeof bucket | undefined): boolean =>
+    row !== undefined && JSON.stringify(row) === JSON.stringify(bucket);
+
+  // Шкала дохода: сумма столбцов равна заработку, шкала сплошная.
+  const byDay = incomeChart(range, WHOLE_SCOPE, 'day');
+  const columnsTotal = (byDay.currencies[0]?.columns ?? [])
+    .flat()
+    .reduce((sum, part) => sum + part.amountMinor, 0);
+  const byHour = incomeChart({ from: today, to: today }, WHOLE_SCOPE, 'hour');
+  const byMonth = incomeChart({ from: '2026-11-15', to: '2027-02-03' }, WHOLE_SCOPE, 'month');
+  const byWeek = incomeChart({ from: '2026-11-04', to: '2026-11-17' }, WHOLE_SCOPE, 'week');
+  // Внутри проекта ряды — задачи, а не сам проект.
+  const tasksSeries = incomeChart(range, projectScope, 'day').currencies[0]?.series ?? [];
+  let tooFineRejected = false;
+  try {
+    incomeChart({ from: '2026-01-01', to: '2026-12-31' }, WHOLE_SCOPE, 'hour');
+  } catch {
+    tooFineRejected = true;
+  }
+  const moneyOfProject = moneyRows(range, projectScope).length;
+
+  result.scope = {
+    clientSame: sameAsWhole(byClient),
+    projectSame: sameAsWhole(byProject),
+    dayKeys: byDay.keys.length,
+    columnsTotal,
+    hourKeys: byHour.keys.length,
+    monthKeys: byMonth.keys,
+    weekKeys: byWeek.keys,
+    tasksSeries: tasksSeries.map((row) => row.label),
+    tooFineRejected,
+    moneyOfProject
+  };
+  const scopeOk =
+    sameAsWhole(byClient) &&
+    sameAsWhole(byProject) &&
+    byDay.keys.length === 8 &&
+    byDay.keys[0] === range.from &&
+    columnsTotal === bucket.earnedMinor &&
+    byHour.keys.length === 24 &&
+    byMonth.keys.join(',') === '2026-11,2026-12,2027-01,2027-02' &&
+    byWeek.keys.join(',') === '2026-11-02,2026-11-09,2026-11-16' &&
+    tasksSeries.length > 0 &&
+    tasksSeries.every((row) => row.id === taskId) &&
+    tooFineRejected &&
+    // Расход и поступление этого проекта.
+    moneyOfProject === 2;
+
+  result.ok = result.ok === true && scopeOk;
   return result;
 }
 
@@ -570,7 +630,7 @@ export async function runCatalogSmokeTest(
       report.rateChange = rateChange;
 
       // Финансовые итоги (БТ3).
-      const finance = financeChecks(project.id);
+      const finance = financeChecks(project.id, client.id, task.id);
       report.finance = finance;
 
       // Отчёты клиенту (БТ4): после денег, потому что выдача замораживает

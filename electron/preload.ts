@@ -25,7 +25,10 @@ import {
   ExpenseInput,
   ExpenseRow,
   FinanceRange,
+  FinanceScope,
   FinanceSummary,
+  IncomeChart,
+  IncomeStep,
   MoneyInput,
   MoneyRow,
   PaymentRow,
@@ -95,16 +98,14 @@ const api: SoloStudioApi = {
   },
 
   finance: {
-    summary: (range: FinanceRange) =>
-      ipcRenderer.invoke(IPC.financeSummary, range) as Promise<FinanceSummary>,
-    incomeByDay: (range: FinanceRange) =>
-      ipcRenderer.invoke(IPC.financeIncome, range) as Promise<
-        { day: string; earnedMinor: number; minutes: number }[]
-      >,
-    efficiency: (range: FinanceRange) =>
-      ipcRenderer.invoke(IPC.financeEfficiency, range) as Promise<ProjectEfficiency[]>,
-    money: (range: FinanceRange, projectId: string | null) =>
-      ipcRenderer.invoke(IPC.financeMoney, range, projectId) as Promise<MoneyRow[]>,
+    summary: (range: FinanceRange, scope: FinanceScope) =>
+      ipcRenderer.invoke(IPC.financeSummary, range, scope) as Promise<FinanceSummary>,
+    income: (range: FinanceRange, scope: FinanceScope, step: IncomeStep) =>
+      ipcRenderer.invoke(IPC.financeIncome, range, scope, step) as Promise<IncomeChart>,
+    efficiency: (range: FinanceRange, scope: FinanceScope) =>
+      ipcRenderer.invoke(IPC.financeEfficiency, range, scope) as Promise<ProjectEfficiency[]>,
+    money: (range: FinanceRange, scope: FinanceScope) =>
+      ipcRenderer.invoke(IPC.financeMoney, range, scope) as Promise<MoneyRow[]>,
     saveExpense: (id: string | null, input: ExpenseInput) =>
       ipcRenderer.invoke(IPC.financeSaveExpense, id, input) as Promise<ExpenseRow>,
     removeExpense: (id: string) =>

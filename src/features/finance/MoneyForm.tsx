@@ -3,7 +3,12 @@ import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, primaryButton } from '@shared/ui/Field';
 import { toInputValue } from '@shared/money';
-import type { MoneyRow, ProjectPickerRow } from '@shared/ipc-api';
+import {
+  WHOLE_SCOPE,
+  type FinanceScope,
+  type MoneyRow,
+  type ProjectPickerRow
+} from '@shared/ipc-api';
 
 /**
  * Расход или поступление (БТ3.2, БТ3.5).
@@ -12,20 +17,26 @@ import type { MoneyRow, ProjectPickerRow } from '@shared/ipc-api';
  * скажет, какая работа стала дороже, а поступление без проекта не закроет
  * ничей долг. Валюта не спрашивается — она берётся у проекта, иначе в одном
  * проекте завелись бы суммы в разных валютах.
+ *
+ * Открытая из карточки проекта, форма сразу привязана к нему, а из карточки
+ * клиента — предлагает только его проекты: запись, ушедшая в чужой проект,
+ * тут же пропала бы с экрана, на котором её завели.
  */
 export function MoneyForm({
   kind,
   row,
   today,
+  scope = WHOLE_SCOPE,
   onClose
 }: {
   kind: 'expense' | 'payment';
   row: MoneyRow | null;
   today: string;
+  scope?: FinanceScope;
   onClose: () => void;
 }): ReactElement {
   const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
-  const [projectId, setProjectId] = useState(row?.projectId ?? '');
+  const [projectId, setProjectId] = useState(row?.projectId ?? scope.projectId ?? '');
   const [title, setTitle] = useState(row?.kind === 'expense' ? row.title : '');
   const [amount, setAmount] = useState(() =>
     row === null ? '' : toInputValue(row.amountMinor, row.currency)
@@ -38,7 +49,12 @@ export function MoneyForm({
   useEffect(() => {
     void api()
       .projects.listAll()
-      .then((rows) => {
+      .then((all) => {
+        const rows = all.filter(
+          (project) =>
+            (scope.projectId === null || project.id === scope.projectId) &&
+            (scope.clientId === null || project.clientId === scope.clientId)
+        );
         setProjects(rows);
         if (projectId === '' && rows[0] !== undefined) setProjectId(rows[0].id);
       })
@@ -79,6 +95,7 @@ export function MoneyForm({
           <select
             className={inputClass}
             value={projectId}
+            disabled={scope.projectId !== null}
             onChange={(event) => setProjectId(event.target.value)}
           >
             <option value="">— выберите проект —</option>

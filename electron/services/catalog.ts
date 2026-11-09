@@ -282,6 +282,7 @@ export function listAllProjects(): ProjectPickerRow[] {
     .select({
       id: projects.id,
       name: projects.name,
+      clientId: projects.clientId,
       clientName: clients.name
     })
     .from(projects)

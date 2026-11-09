@@ -3,20 +3,25 @@ import { api } from '@/api';
 import { useToday } from '@/clock';
 import { formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
-import { humanDay } from '@shared/dates';
+import { humanDay, shortDay, startOfDay } from '@shared/dates';
 import {
   PERIOD_PRESETS as PRESETS,
   PERIOD_PRESET_RU as PRESET_RU,
   rangeFor,
   type PeriodPreset as Preset
 } from '@shared/periods';
-import { Bars, Donut } from '@shared/ui/Charts';
+import { Donut, StackedColumns, type Column } from '@shared/ui/Charts';
 import { plainButton, smallButton } from '@shared/ui/Field';
-import type {
-  FinanceRange,
-  FinanceSummary,
-  MoneyRow,
-  ProjectEfficiency
+import {
+  WHOLE_SCOPE,
+  type FinanceRange,
+  type FinanceScope,
+  type FinanceSummary,
+  type IncomeByCurrency,
+  type IncomeChart,
+  type IncomeStep,
+  type MoneyRow,
+  type ProjectEfficiency
 } from '@shared/ipc-api';
 import { MoneyForm } from './MoneyForm';
 
@@ -28,14 +33,22 @@ import { MoneyForm } from './MoneyForm';
  * пришли, ожидает оплаты — разница. Прибыль показана дважды, по начислению
  * и по деньгам: первая отвечает на вопрос «сколько я заработал», вторая —
  * «сколько у меня есть».
+ *
+ * Один и тот же экран показывает все деньги, деньги клиента или проекта —
+ * его встраивают в карточки клиента и проекта с нужной областью. Внутри
+ * проекта доход раскладывается по задачам, а сравнение проектов прячется:
+ * сравнивать там не с чем.
  */
-export function FinancePage(): ReactElement {
+export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): ReactElement {
   const today = useToday();
   const [preset, setPreset] = useState<Preset>('month');
   const [range, setRange] = useState<FinanceRange>(() => rangeFor('month', today));
 
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
-  const [income, setIncome] = useState<{ day: string; earnedMinor: number; minutes: number }[]>([]);
+  const [income, setIncome] = useState<IncomeChart | null>(null);
+  /** Шаг, выбранный руками; null — по длине периода. */
+  const [chosenStep, setChosenStep] = useState<IncomeStep | null>(null);
+  const [metric, setMetric] = useState<'money' | 'time'>('money');
   const [efficiency, setEfficiency] = useState<ProjectEfficiency[]>([]);
   const [money, setMoney] = useState<MoneyRow[]>([]);
   const [form, setForm] = useState<{ kind: 'expense' | 'payment'; row: MoneyRow | null } | null>(
@@ -43,16 +56,22 @@ export function FinancePage(): ReactElement {
   );
   const [error, setError] = useState<string | null>(null);
 
+  const allowed = allowedSteps(range);
+  const step =
+    chosenStep !== null && allowed.includes(chosenStep) ? chosenStep : defaultStep(range);
+  const { clientId, projectId } = scope;
+
   function reload(): void {
+    const area: FinanceScope = { clientId, projectId };
     void Promise.all([
-      api().finance.summary(range),
-      api().finance.incomeByDay(range),
-      api().finance.efficiency(range),
-      api().finance.money(range, null)
+      api().finance.summary(range, area),
+      api().finance.income(range, area, step),
+      api().finance.efficiency(range, area),
+      api().finance.money(range, area)
     ])
-      .then(([summaryRow, days, projects, rows]) => {
+      .then(([summaryRow, chart, projects, rows]) => {
         setSummary(summaryRow);
-        setIncome(days);
+        setIncome(chart);
         setEfficiency(projects);
         setMoney(rows);
         setError(null);
@@ -60,7 +79,7 @@ export function FinancePage(): ReactElement {
       .catch((cause: unknown) => setError(message(cause)));
   }
 
-  useEffect(reload, [range]);
+  useEffect(reload, [range, clientId, projectId, step]);
 
   function choose(value: Preset): void {
     setPreset(value);
@@ -136,7 +155,11 @@ export function FinancePage(): ReactElement {
             title="ожидает оплаты"
             value={formatMinor(row.awaitingMinor, row.currency)}
             tone={row.awaitingMinor > 0 ? 'warn' : undefined}
-            hint={row.overpaidMinor > 0 ? `переплата ${formatMinor(row.overpaidMinor, row.currency)}` : undefined}
+            hint={
+              row.overpaidMinor > 0
+                ? `переплата ${formatMinor(row.overpaidMinor, row.currency)}`
+                : undefined
+            }
           />
           <Card title="расходы" value={formatMinor(row.expensesMinor, row.currency)} />
           <Card
@@ -154,81 +177,138 @@ export function FinancePage(): ReactElement {
         </section>
       ))}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section className="rounded-app border border-line bg-surface p-4">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-            Доход по дням
-          </h2>
-          <Bars
-            slices={income.slice(-14).map((row) => ({
-              id: row.day,
-              label: humanDay(row.day),
-              value: row.earnedMinor,
-              hint: formatMinor(row.earnedMinor, bucket?.currency ?? 'RUB')
-            }))}
-          />
+          <div className="mb-3 flex flex-wrap items-center gap-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-3">
+              {metric === 'money' ? 'Доход' : 'Время'} по {STEP_RU[step]}
+              {projectId !== null ? ' и задачам' : ' и проектам'}
+            </h2>
+            <div className="ml-auto flex items-center gap-1 rounded-lg border border-line p-0.5">
+              {(['money', 'time'] as const).map((value) => (
+                <button
+                  key={value}
+                  onClick={() => setMetric(value)}
+                  className={`rounded px-2 py-0.5 text-xs ${
+                    metric === value
+                      ? 'bg-accent/15 font-medium text-accent'
+                      : 'text-ink-2 hover:bg-surface-2'
+                  }`}
+                >
+                  {value === 'money' ? 'деньги' : 'время'}
+                </button>
+              ))}
+            </div>
+            {allowed.length > 1 && (
+              <div className="flex items-center gap-1 rounded-lg border border-line p-0.5">
+                {allowed.map((value) => (
+                  <button
+                    key={value}
+                    onClick={() => setChosenStep(value)}
+                    className={`rounded px-2 py-0.5 text-xs ${
+                      step === value
+                        ? 'bg-accent/15 font-medium text-accent'
+                        : 'text-ink-2 hover:bg-surface-2'
+                    }`}
+                  >
+                    {STEP_BUTTON_RU[value]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {(income === null || income.currencies.length === 0) && (
+            <StackedColumns series={[]} columns={chartColumns(income, null, metric)} />
+          )}
+          {income?.currencies.map((row) => (
+            <div key={row.currency} className="mb-4 last:mb-0">
+              {income.currencies.length > 1 && (
+                <div className="mb-1 text-xs text-ink-3">{row.currency}</div>
+              )}
+              <StackedColumns
+                series={row.series.map((series) => ({
+                  id: series.id,
+                  label: series.label,
+                  hint:
+                    metric === 'money'
+                      ? formatMinor(series.amountMinor, row.currency)
+                      : formatMinutes(series.minutes)
+                }))}
+                columns={chartColumns(income, row, metric)}
+              />
+            </div>
+          ))}
         </section>
 
         <section className="rounded-app border border-line bg-surface p-4">
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-            Доли проектов в заработке
+            Доли {projectId !== null ? 'задач' : 'проектов'}{' '}
+            {metric === 'money' ? 'в заработке' : 'во времени'}
           </h2>
           <Donut
-            slices={efficiency
-              .filter((row) => row.earnedMinor > 0)
-              .map((row) => ({
-                id: row.projectId,
-                label: row.name,
-                value: row.earnedMinor,
-                hint: formatMinor(row.earnedMinor, row.currency)
+            slices={(income?.currencies[0]?.series ?? [])
+              .filter((series) => (metric === 'money' ? series.amountMinor : series.minutes) > 0)
+              .map((series) => ({
+                id: series.id,
+                label: series.label,
+                value: metric === 'money' ? series.amountMinor : series.minutes,
+                hint:
+                  metric === 'money'
+                    ? formatMinor(series.amountMinor, income?.currencies[0]?.currency ?? 'RUB')
+                    : formatMinutes(series.minutes)
               }))}
-            total={formatMinor(bucket?.earnedMinor ?? 0, bucket?.currency ?? 'RUB')}
+            total={
+              metric === 'money'
+                ? formatMinor(bucket?.earnedMinor ?? 0, bucket?.currency ?? 'RUB')
+                : formatMinutes(bucket?.minutes ?? 0)
+            }
             caption={PRESET_RU[preset]}
           />
         </section>
       </div>
 
-      <section className="rounded-app border border-line bg-surface">
-        <header className="grid grid-cols-[2fr_1.2fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
-          <span>проект</span>
-          <span>клиент</span>
-          <span className="text-right">времени</span>
-          <span className="text-right">заработано</span>
-          <span className="text-right">прибыль</span>
-          <span className="text-right">за час</span>
-        </header>
+      {projectId === null && (
+        <section className="rounded-app border border-line bg-surface">
+          <header className="grid grid-cols-[2fr_1.2fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
+            <span>проект</span>
+            <span>клиент</span>
+            <span className="text-right">времени</span>
+            <span className="text-right">заработано</span>
+            <span className="text-right">прибыль</span>
+            <span className="text-right">за час</span>
+          </header>
 
-        {efficiency.length === 0 && (
-          <p className="px-4 py-6 text-center text-sm text-ink-3">
-            Сравнивать нечего: за период по проектам не было ни работы, ни денег.
-          </p>
-        )}
+          {efficiency.length === 0 && (
+            <p className="px-4 py-6 text-center text-sm text-ink-3">
+              Сравнивать нечего: за период по проектам не было ни работы, ни денег.
+            </p>
+          )}
 
-        {efficiency.map((row) => (
-          <div
-            key={row.projectId}
-            className="grid grid-cols-[2fr_1.2fr_1fr_1fr_1fr_1fr] items-center gap-3 border-b border-line px-4 py-2 text-sm last:border-b-0"
-          >
-            <span className="truncate">
-              {row.name}
-              {row.completed && <span className="ml-2 text-[11px] text-ok">завершён</span>}
-            </span>
-            <span className="truncate text-ink-2">{row.clientName}</span>
-            <span className="text-right font-mono">{formatMinutes(row.minutes)}</span>
-            <span className="text-right font-mono">
-              {formatMinor(row.earnedMinor, row.currency)}
-            </span>
-            <span
-              className={`text-right font-mono ${row.profitMinor < 0 ? 'text-danger' : ''}`}
+          {efficiency.map((row) => (
+            <div
+              key={row.projectId}
+              className="grid grid-cols-[2fr_1.2fr_1fr_1fr_1fr_1fr] items-center gap-3 border-b border-line px-4 py-2 text-sm last:border-b-0"
             >
-              {formatMinor(row.profitMinor, row.currency)}
-            </span>
-            <span className="text-right font-mono">
-              {row.minutes === 0 ? '—' : `${formatMinor(row.perHourMinor, row.currency)}/ч`}
-            </span>
-          </div>
-        ))}
-      </section>
+              <span className="truncate">
+                {row.name}
+                {row.completed && <span className="ml-2 text-[11px] text-ok">завершён</span>}
+              </span>
+              <span className="truncate text-ink-2">{row.clientName}</span>
+              <span className="text-right font-mono">{formatMinutes(row.minutes)}</span>
+              <span className="text-right font-mono">
+                {formatMinor(row.earnedMinor, row.currency)}
+              </span>
+              <span className={`text-right font-mono ${row.profitMinor < 0 ? 'text-danger' : ''}`}>
+                {formatMinor(row.profitMinor, row.currency)}
+              </span>
+              <span className="text-right font-mono">
+                {row.minutes === 0 ? '—' : `${formatMinor(row.perHourMinor, row.currency)}/ч`}
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="rounded-app border border-line bg-surface">
         <header className="grid grid-cols-[1.2fr_2fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
@@ -287,6 +367,7 @@ export function FinancePage(): ReactElement {
           kind={form.kind}
           row={form.row}
           today={today}
+          scope={scope}
           onClose={() => {
             setForm(null);
             reload();
@@ -309,7 +390,13 @@ function Card({
   tone?: 'ok' | 'warn' | 'danger';
 }): ReactElement {
   const colour =
-    tone === 'ok' ? 'text-ok' : tone === 'warn' ? 'text-warn' : tone === 'danger' ? 'text-danger' : '';
+    tone === 'ok'
+      ? 'text-ok'
+      : tone === 'warn'
+        ? 'text-warn'
+        : tone === 'danger'
+          ? 'text-danger'
+          : '';
 
   return (
     <div className="rounded-app border border-line bg-surface px-4 py-3">
@@ -318,6 +405,130 @@ function Card({
       {hint !== undefined && <div className="mt-0.5 text-[11px] text-ink-3">{hint}</div>}
     </div>
   );
+}
+
+const STEP_RU: Record<IncomeStep, string> = {
+  hour: 'часам',
+  day: 'дням',
+  week: 'неделям',
+  month: 'месяцам'
+};
+
+const STEP_BUTTON_RU: Record<IncomeStep, string> = {
+  hour: 'час',
+  day: 'день',
+  week: 'неделя',
+  month: 'месяц'
+};
+
+const MONTHS_SHORT = [
+  'янв',
+  'фев',
+  'мар',
+  'апр',
+  'май',
+  'июн',
+  'июл',
+  'авг',
+  'сен',
+  'окт',
+  'ноя',
+  'дек'
+];
+const MONTHS_FULL = [
+  'январь',
+  'февраль',
+  'март',
+  'апрель',
+  'май',
+  'июнь',
+  'июль',
+  'август',
+  'сентябрь',
+  'октябрь',
+  'ноябрь',
+  'декабрь'
+];
+
+function periodDays(range: FinanceRange): number {
+  if (range.to < range.from) return 1;
+  return Math.round((startOfDay(range.to) - startOfDay(range.from)) / 86_400_000) + 1;
+}
+
+/**
+ * Какие шаги осмысленны для периода. Час — только на коротком: за месяц
+ * это семьсот столбцов-волосков. Месяц — только на длинном: за неделю это
+ * один столбец, сравнивать нечего.
+ */
+function allowedSteps(range: FinanceRange): IncomeStep[] {
+  const days = periodDays(range);
+  const steps: IncomeStep[] = [];
+  if (days <= 3) steps.push('hour');
+  if (days <= 120) steps.push('day');
+  if (days >= 14 && days <= 2000) steps.push('week');
+  if (days >= 60) steps.push('month');
+  return steps.length === 0 ? ['month'] : steps;
+}
+
+/** Шаг по умолчанию: час для дня, день для недели и месяца, месяц для года. */
+function defaultStep(range: FinanceRange): IncomeStep {
+  const days = periodDays(range);
+  if (days === 1) return 'hour';
+  if (days <= 62) return 'day';
+  if (days <= 200) return 'week';
+  return 'month';
+}
+
+function columnTitle(key: string, step: IncomeStep): string {
+  if (step === 'hour') {
+    const hour = Number(key.slice(11, 13));
+    return `${humanDay(key.slice(0, 10))}, ${key.slice(11, 13)}:00–${String(hour + 1).padStart(2, '0')}:00`;
+  }
+  if (step === 'week') return `неделя с ${humanDay(key)}`;
+  if (step === 'month')
+    return `${MONTHS_FULL[Number(key.slice(5, 7)) - 1] ?? ''} ${key.slice(0, 4)}`;
+  return humanDay(key);
+}
+
+function columnLabel(key: string, step: IncomeStep, index: number): string {
+  if (step === 'hour') return key.slice(11, 13);
+  if (step === 'month') {
+    const month = Number(key.slice(5, 7));
+    const name = MONTHS_SHORT[month - 1] ?? '';
+    return index === 0 || month === 1 ? `${name} ${key.slice(2, 4)}` : name;
+  }
+  return shortDay(key);
+}
+
+/**
+ * Столбцы для диаграммы. Подписи — не под каждым: больше полутора десятков
+ * подписей в ряд сливаются в кашу.
+ */
+function chartColumns(
+  chart: IncomeChart | null,
+  row: IncomeByCurrency | null,
+  metric: 'money' | 'time'
+): Column[] {
+  if (chart === null) return [];
+  const every = Math.max(1, Math.ceil(chart.keys.length / 14));
+  return chart.keys.map((key, index) => {
+    const parts = (row?.columns[index] ?? []).map((part) => ({
+      seriesId: part.seriesId,
+      value: metric === 'money' ? part.amountMinor : part.minutes
+    }));
+    const amount = (row?.columns[index] ?? []).reduce((sum, part) => sum + part.amountMinor, 0);
+    const minutes = (row?.columns[index] ?? []).reduce((sum, part) => sum + part.minutes, 0);
+    return {
+      key,
+      label: index % every === 0 ? columnLabel(key, chart.step, index) : '',
+      title:
+        `${columnTitle(key, chart.step)}: ` +
+        (row === null
+          ? 'нет работы'
+          : `${formatMinor(amount, row.currency)} · ${formatMinutes(minutes)}`),
+      parts
+    };
+  });
 }
 
 function message(cause: unknown): string {

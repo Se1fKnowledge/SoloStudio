@@ -15,6 +15,8 @@ import type {
   Period,
   RateChangeInput,
   FinanceRange,
+  FinanceScope,
+  IncomeStep,
   ExpenseInput,
   MoneyInput,
   ReportFormat,
@@ -200,15 +202,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.tasksListAll, () => catalog.listAllTasks());
   ipcMain.handle(IPC.projectsListAll, () => catalog.listAllProjects());
 
-  ipcMain.handle(IPC.financeSummary, (_event, range: FinanceRange) =>
-    finance.financeSummary(range)
+  ipcMain.handle(IPC.financeSummary, (_event, range: FinanceRange, scope: FinanceScope) =>
+    finance.financeSummary(range, scope)
   );
-  ipcMain.handle(IPC.financeIncome, (_event, range: FinanceRange) => finance.incomeByDay(range));
-  ipcMain.handle(IPC.financeEfficiency, (_event, range: FinanceRange) =>
-    finance.projectEfficiency(range)
+  ipcMain.handle(
+    IPC.financeIncome,
+    (_event, range: FinanceRange, scope: FinanceScope, step: IncomeStep) =>
+      finance.incomeChart(range, scope, step)
   );
-  ipcMain.handle(IPC.financeMoney, (_event, range: FinanceRange, projectId: string | null) =>
-    finance.moneyRows(range, projectId)
+  ipcMain.handle(IPC.financeEfficiency, (_event, range: FinanceRange, scope: FinanceScope) =>
+    finance.projectEfficiency(range, scope)
+  );
+  ipcMain.handle(IPC.financeMoney, (_event, range: FinanceRange, scope: FinanceScope) =>
+    finance.moneyRows(range, scope)
   );
   ipcMain.handle(IPC.financeSaveExpense, (_event, id: string | null, input: ExpenseInput) =>
     finance.saveExpense(id, input)

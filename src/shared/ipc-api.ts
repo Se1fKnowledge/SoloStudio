@@ -145,6 +145,7 @@ export interface TagRow {
 export interface ProjectPickerRow {
   id: string;
   name: string;
+  clientId: string;
   clientName: string;
 }
 
@@ -162,6 +163,65 @@ export interface TaskPickerRow {
 export interface FinanceRange {
   from: string;
   to: string;
+}
+
+/**
+ * Чьи деньги считать: все, одного клиента или одного проекта.
+ *
+ * Экран «Деньги» один и тот же и в приложении целиком, и в карточках клиента
+ * и проекта — отличается только область. Копии экрана разошлись бы в
+ * поведении на первой же правке.
+ */
+export interface FinanceScope {
+  clientId: string | null;
+  projectId: string | null;
+}
+
+export const WHOLE_SCOPE: FinanceScope = { clientId: null, projectId: null };
+
+/**
+ * Шаг шкалы дохода: час для дня, день для недели и месяца, месяц для года.
+ * Неделя — для длинного своего периода, где дни сливаются в частокол.
+ */
+export type IncomeStep = 'hour' | 'day' | 'week' | 'month';
+
+/**
+ * Ряд на диаграмме дохода — проект, а внутри одного проекта задача.
+ * Ряды идут по убыванию заработка: так цвета совпадают с кольцом долей.
+ */
+export interface IncomeSeries {
+  /** Пустая строка — работа без проекта (или без задачи внутри проекта). */
+  id: string;
+  label: string;
+  amountMinor: number;
+  minutes: number;
+}
+
+/** Доля ряда в одном столбце. */
+export interface IncomePart {
+  seriesId: string;
+  amountMinor: number;
+  minutes: number;
+}
+
+/** Доход одной валюты: складывать рубли с долларами система не берётся. */
+export interface IncomeByCurrency {
+  currency: string;
+  series: IncomeSeries[];
+  /** Столбцы в порядке шкалы: `columns[i]` относится к `keys[i]`. */
+  columns: IncomePart[][];
+}
+
+/** Доход за период по шкале. */
+export interface IncomeChart {
+  step: IncomeStep;
+  /**
+   * Начала столбцов по порядку, в том числе пустых — шкала сплошная:
+   * «2026-09-28T14» для часа, «2026-09-28» для дня и недели (её
+   * понедельник), «2026-09» для месяца.
+   */
+  keys: string[];
+  currencies: IncomeByCurrency[];
 }
 
 /** Итоги по одной валюте: складывать разные валюты система не берётся. */
@@ -655,10 +715,11 @@ export interface SoloStudioApi {
     listAll(): Promise<TaskPickerRow[]>;
   };
   finance: {
-    summary(range: FinanceRange): Promise<FinanceSummary>;
-    incomeByDay(range: FinanceRange): Promise<{ day: string; earnedMinor: number; minutes: number }[]>;
-    efficiency(range: FinanceRange): Promise<ProjectEfficiency[]>;
-    money(range: FinanceRange, projectId: string | null): Promise<MoneyRow[]>;
+    summary(range: FinanceRange, scope: FinanceScope): Promise<FinanceSummary>;
+    /** Доход по шкале: по столбцу на час, день, неделю или месяц. */
+    income(range: FinanceRange, scope: FinanceScope, step: IncomeStep): Promise<IncomeChart>;
+    efficiency(range: FinanceRange, scope: FinanceScope): Promise<ProjectEfficiency[]>;
+    money(range: FinanceRange, scope: FinanceScope): Promise<MoneyRow[]>;
     saveExpense(id: string | null, input: ExpenseInput): Promise<ExpenseRow>;
     removeExpense(id: string): Promise<void>;
     savePayment(id: string | null, input: MoneyInput): Promise<PaymentRow>;
@@ -758,7 +819,7 @@ export const IPC = {
   tasksListAll: 'tasks:list-all',
   projectsListAll: 'projects:list-all',
   financeSummary: 'finance:summary',
-  financeIncome: 'finance:income',
+  financeIncome: 'finance:income-chart',
   financeEfficiency: 'finance:efficiency',
   financeMoney: 'finance:money',
   financeSaveExpense: 'finance:save-expense',
