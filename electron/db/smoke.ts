@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { openDatabase } from '.';
+import { openDatabase, rawConnection } from '.';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -34,6 +34,16 @@ import {
   revokeReport
 } from '../services/reports';
 import { reportHtml, writeReportFile } from '../services/report-export';
+import {
+  createThemeTemplate,
+  currentTheme,
+  listThemes,
+  resolveTheme,
+  themesFolder
+} from '../services/themes';
+import { buildBackup, importBackup, readBackup, writeBackup } from '../services/backup';
+import { saveSettings } from '../services/settings';
+import { THEME_TOKENS } from '../../src/shared/themes';
 import {
   clientDetail,
   listClientCards,
@@ -395,6 +405,158 @@ async function reportChecks(projectId: string, taskId: string): Promise<Record<s
   return result;
 }
 
+/**
+ * Темы оформления (БП7) — сценарий M9.
+ *
+ * Тема из файла должна применяться, а всё опасное — отсекаться: адрес в
+ * значении цвета (сеть, БП6), неизвестные ключи, путь за пределы папки тем.
+ * Сломанный файл не оставляет приложение без оформления.
+ */
+function themeChecks(): Record<string, unknown> {
+  const result: Record<string, unknown> = { ok: false };
+  const folder = themesFolder();
+
+  const builtin = listThemes().filter((theme) => theme.kind === 'builtin').length;
+  const template = createThemeTemplate('dark');
+  const fromTemplate = resolveTheme(template.id);
+
+  writeFileSync(
+    join(folder, 'опасная.json'),
+    JSON.stringify({
+      name: 'Опасная',
+      base: 'light',
+      colors: { bg: '#000000', accent: 'url(http://example.com/x)', radius: '9999px', foo: '#fff' }
+    }),
+    'utf8'
+  );
+  const hostile = resolveTheme('file:опасная.json');
+
+  writeFileSync(join(folder, 'битая.json'), '{ не json', 'utf8');
+  const broken = resolveTheme('file:битая.json');
+  const escape = resolveTheme('file:../solostudio.db');
+
+  saveSettings({ theme: template.id });
+  const chosen = currentTheme();
+
+  result.template = { id: template.id, tokens: Object.keys(fromTemplate.tokens).length };
+  result.hostile = { tokens: hostile.tokens, error: hostile.error };
+  result.broken = broken.error;
+  result.escape = escape.error;
+  result.ok =
+    builtin === 3 &&
+    fromTemplate.error === null &&
+    fromTemplate.base === 'dark' &&
+    Object.keys(fromTemplate.tokens).length === THEME_TOKENS.length &&
+    JSON.stringify(hostile.tokens) === JSON.stringify({ bg: '#000000' }) &&
+    hostile.base === 'light' &&
+    (hostile.error ?? '').includes('accent') &&
+    broken.base === 'system' &&
+    broken.error !== null &&
+    escape.base === 'system' &&
+    escape.error !== null &&
+    chosen.id === template.id &&
+    listThemes().some((theme) => theme.id === template.id && theme.error === null);
+  return result;
+}
+
+/**
+ * Резервная копия (БТ5) — сценарий M9.
+ *
+ * Копия должна возвращать данные строка в строку, а всё, что могло бы
+ * сломать замену на полпути, — отклоняться до неё: чужой формат, копия из
+ * будущей версии, лишние таблицы и столбцы, висячие ссылки. Отклонённый
+ * импорт не меняет ни одной строки.
+ */
+function backupChecks(): Record<string, unknown> {
+  const result: Record<string, unknown> = { ok: false };
+  const dir = app.getPath('userData');
+  const path = join(dir, 'backup.json');
+  const count = (table: string): number =>
+    (rawConnection().prepare(`SELECT count(*) AS n FROM "${table}"`).get() as { n: number }).n;
+
+  const summary = writeBackup(path);
+  const original = JSON.parse(readFileSync(path, 'utf8')) as {
+    schema: number;
+    tables: Record<string, Record<string, unknown>[]>;
+  };
+
+  const variant = (name: string, change: (copy: typeof original) => void): string => {
+    const copy = JSON.parse(JSON.stringify(original)) as typeof original;
+    change(copy);
+    const target = join(dir, name);
+    writeFileSync(target, JSON.stringify(copy), 'utf8');
+    return target;
+  };
+  const rejected = (target: string): boolean => {
+    try {
+      readBackup(target);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  writeFileSync(join(dir, 'not-json.json'), 'просто текст', 'utf8');
+  const rejections = {
+    notJson: rejected(join(dir, 'not-json.json')),
+    future: rejected(variant('future.json', (copy) => (copy.schema += 1))),
+    unknownTable: rejected(variant('table.json', (copy) => (copy.tables['чужая'] = []))),
+    unknownColumn: rejected(
+      variant('column.json', (copy) => {
+        const first = copy.tables['clients']?.[0];
+        if (first) first['лишний'] = 1;
+      })
+    )
+  };
+
+  // Висячая ссылка проходит проверку формата, но откатывается при замене.
+  const dangling = readBackup(
+    variant('dangling.json', (copy) => {
+      const first = copy.tables['work_sessions']?.[0];
+      if (first) first['project_id'] = 'prj_нет_такого';
+    })
+  ).backup;
+  const sessionsBefore = count('work_sessions');
+  const tagsBefore = count('tags');
+  let danglingRolledBack = false;
+  try {
+    importBackup(dangling);
+  } catch {
+    danglingRolledBack = count('work_sessions') === sessionsBefore && count('tags') === tagsBefore;
+  }
+
+  // Обратный ход: всё, что появилось после копии, после загрузки исчезает,
+  // а остальное совпадает строка в строку.
+  createTag('после копии');
+  const { snapshot } = importBackup(readBackup(path).backup);
+  const tagGone = !rawConnection()
+    .prepare("SELECT 1 FROM tags WHERE name = 'после копии'")
+    .get();
+  const restored = buildBackup().tables;
+  const same = Object.entries(original.tables).every(
+    ([table, rows]) => JSON.stringify(restored[table]) === JSON.stringify(rows)
+  );
+
+  result.summary = {
+    clients: summary.counts['clients'],
+    sessions: summary.counts['work_sessions'],
+    reports: summary.counts['reports']
+  };
+  result.rejections = rejections;
+  result.danglingRolledBack = danglingRolledBack;
+  result.roundTrip = { tagGone, same, snapshot: existsSync(snapshot) };
+  result.ok =
+    summary.counts['clients'] === 1 &&
+    (summary.counts['work_sessions'] ?? 0) > 0 &&
+    summary.counts['reports'] === 2 &&
+    Object.values(rejections).every(Boolean) &&
+    danglingRolledBack &&
+    tagGone &&
+    same &&
+    existsSync(snapshot);
+  return result;
+}
+
 function rateChangeChecks(projectId: string, taskId: string): Record<string, unknown> {
   const result: Record<string, unknown> = { ok: false };
   const db = openDatabase();
@@ -638,6 +800,11 @@ export async function runCatalogSmokeTest(
       const reportsCheck = await reportChecks(project.id, task.id);
       report.reports = reportsCheck;
 
+      // Темы (БП7) и резервная копия (БТ5). Копия — последней из проверок
+      // данных: она снимает и тут же возвращает всё, что заведено выше.
+      const themesCheck = themeChecks();
+      report.themes = themesCheck;
+
       // Таймлайн (БТ1.13): план ставится на дни и не должен ничего знать об
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
@@ -656,6 +823,9 @@ export async function runCatalogSmokeTest(
         halfPlanRejected = true;
       }
       report.planRejections = { badRangeRejected, halfPlanRejected };
+
+      const backupCheck = backupChecks();
+      report.backup = backupCheck;
 
       report.boardOrderAfterMove = listBoard({
         projectId: project.id,
@@ -676,6 +846,8 @@ export async function runCatalogSmokeTest(
         rateChange.ok === true &&
         finance.ok === true &&
         reportsCheck.ok === true &&
+        themesCheck.ok === true &&
+        backupCheck.ok === true &&
         badRangeRejected &&
         halfPlanRejected;
     } else {
@@ -773,6 +945,12 @@ export async function runCatalogSmokeTest(
         frozenAfterRestart.length === activeWorks &&
         frozenAfterRestart.every((row) => row.state === 'invoiced');
 
+      // Выбранная тема — это настройка в базе: она переживает перезапуск.
+      const themeAfterRestart = currentTheme();
+      const themeKept =
+        themeAfterRestart.id.startsWith('file:') && themeAfterRestart.error === null;
+      report.themeAfterRestart = themeAfterRestart.id;
+
       report.clients = clients.length;
       report.projects = projects.length;
       report.tasks = tasks.length;
@@ -816,7 +994,8 @@ export async function runCatalogSmokeTest(
         projectCard.tasksCount === 4 &&
         completed &&
         listProjectCards('all', null)[0]?.completedAt === null &&
-        reportsKept;
+        reportsKept &&
+        themeKept;
     }
   } catch (error) {
     report.ok = false;
@@ -1354,6 +1533,7 @@ export async function runRendererSmokeTest(
         const clientsText = await open('Клиенты');
         const projectsText = await open('Проекты');
         const reportsText = await open('Отчёты');
+        const settingsText = await open('Настройки');
         // Предпросмотр отчёта — фрейм с документом: он должен получить HTML
         // и занять место на экране, а не схлопнуться в полоску.
         const frame = document.querySelector('iframe[title="Предпросмотр отчёта"]');
@@ -1378,7 +1558,8 @@ export async function runRendererSmokeTest(
           has(clientsText, 'Заработок по клиентам') ? 'клиенты' : '',
           has(projectsText, 'заработано') ? 'проекты' : '',
           has(tasksText, 'Список') ? 'задачи' : '',
-          has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : ''
+          has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : '',
+          has(settingsText, 'Оформление') && has(settingsText, 'Резервная копия') ? 'настройки' : ''
         ].filter((value) => value !== '');
 
         return {
@@ -1455,7 +1636,7 @@ export async function runRendererSmokeTest(
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
       boardProbe.plan.length === 4 &&
-      boardProbe.pages.length === 4 &&
+      boardProbe.pages.length === 5 &&
       // На пустой базе вместо документа — объяснение, с чего начать.
       (boardProbe.preview?.found === true
         ? boardProbe.preview.html > 0 && boardProbe.preview.height > 200

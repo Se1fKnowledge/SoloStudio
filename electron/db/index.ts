@@ -67,6 +67,16 @@ export function openDatabase(): Db {
   return db;
 }
 
+/**
+ * Соединение SQLite без ORM — для резервной копии, которая работает со
+ * всеми таблицами разом и по их настоящим именам.
+ */
+export function rawConnection(): Database.Database {
+  openDatabase();
+  if (connection === null) throw new Error('База данных не открыта');
+  return connection;
+}
+
 export function closeDatabase(): void {
   connection?.close();
   connection = null;

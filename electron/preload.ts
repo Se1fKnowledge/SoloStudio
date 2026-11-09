@@ -32,6 +32,9 @@ import {
   MoneyInput,
   MoneyRow,
   PaymentRow,
+  BackupSummary,
+  ResolvedTheme,
+  ThemeInfo,
   ReportDocument,
   ReportFormat,
   ReportListRow,
@@ -202,6 +205,21 @@ const api: SoloStudioApi = {
     remove: (id: string) => ipcRenderer.invoke(IPC.sessionsRemove, id) as Promise<void>,
     confirm: (ids: string[], confirmed: boolean) =>
       ipcRenderer.invoke(IPC.sessionsConfirm, ids, confirmed) as Promise<number>
+  },
+
+  themes: {
+    list: () => ipcRenderer.invoke(IPC.themesList) as Promise<ThemeInfo[]>,
+    current: () => ipcRenderer.invoke(IPC.themesCurrent) as Promise<ResolvedTheme>,
+    choose: (id: string) => ipcRenderer.invoke(IPC.themesChoose, id) as Promise<ResolvedTheme>,
+    openFolder: () => ipcRenderer.invoke(IPC.themesOpenFolder) as Promise<void>,
+    createTemplate: (base: 'light' | 'dark') =>
+      ipcRenderer.invoke(IPC.themesTemplate, base) as Promise<ThemeInfo>
+  },
+
+  backup: {
+    export: () => ipcRenderer.invoke(IPC.backupExport) as Promise<string | null>,
+    pickImport: () => ipcRenderer.invoke(IPC.backupPick) as Promise<BackupSummary | null>,
+    confirmImport: () => ipcRenderer.invoke(IPC.backupConfirm) as Promise<void>
   },
 
   settings: {

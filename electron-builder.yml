@@ -9,12 +9,14 @@ directories:
 files:
   - out/**
   - package.json
-  # Папка со сборками в приложение не входит. Без явного запрета каждая новая
-  # сборка втягивала в себя предыдущую: 0.4.0 весила 760 МБ, 0.6.1 — уже шесть
-  # гигабайт, а следующая упёрлась в потолок asar в 4,2 ГБ.
+  # Папка со сборками в приложение не входит. Сам по себе этот запрет не
+  # помогал — настоящая причина разрастания описана у платформенных списков
+  # ниже, — но оставлен как страховка.
   - '!release/**'
   - '!**/*.map'
-  - '!**/{.eslintrc,.prettierrc,tsconfig*.json}'
+  - '!**/.eslintrc'
+  - '!**/.prettierrc'
+  - '!**/tsconfig*.json'
   # Исходники и заготовки для сборки better-sqlite3 в готовом приложении
   # не нужны: рантайму хватает lib/ и одного бинарника из prebuilds/.
   - '!**/node_modules/better-sqlite3/deps/**'
@@ -45,8 +47,17 @@ npmRebuild: false
 
 # better-sqlite3 везёт бинарники сразу под все платформы (~16 МБ). В каждый
 # установщик должны попадать только свои, поэтому чужие отсекаются здесь.
+#
+# Строка 'package.json' в начале каждого платформенного списка обязательна.
+# Список из одних исключений electron-builder превращает в отдельный набор
+# файлов и сам дописывает в его начало '**/*' — и в приложение уезжал весь
+# проект: исходники, документы, legacy и папка release со всеми прошлыми
+# сборками. Каждая сборка вдвое тяжелее предыдущей: 0.9.2 весила 6 ГБ.
+# Положительный шаблон отключает эту подстановку, а исключения для
+# node_modules сборщик берёт из платформенного списка как и раньше.
 win:
   files:
+    - package.json
     - '!**/node_modules/better-sqlite3/prebuilds/darwin-*'
     - '!**/node_modules/better-sqlite3/prebuilds/linux-*'
     - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'
@@ -65,6 +76,7 @@ nsis:
 mac:
   category: public.app-category.productivity
   files:
+    - package.json
     - '!**/node_modules/better-sqlite3/prebuilds/win32-*'
     - '!**/node_modules/better-sqlite3/prebuilds/linux-*'
     - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'
@@ -90,6 +102,7 @@ linux:
   # linuxmusl отсекаем осознанно: AppImage и deb рассчитаны на glibc.
   # Если однажды понадобится сборка под Alpine, фильтр нужно вернуть.
   files:
+    - package.json
     - '!**/node_modules/better-sqlite3/prebuilds/win32-*'
     - '!**/node_modules/better-sqlite3/prebuilds/darwin-*'
     - '!**/node_modules/better-sqlite3/prebuilds/linuxmusl-*'

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
+import { applyTheme } from '@shared/themes';
 import { ClientsPage } from './features/clients/ClientsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 import { FinancePage } from './features/finance/FinancePage';
@@ -11,7 +12,8 @@ import { PlanPage } from './features/plan/PlanPage';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
- * Milestone M8: отчёты клиенту и выгрузка в PDF, CSV и Excel.
+ * SoloStudio 1.0 (M9): темы оформления и резервная копия поверх всего, что
+ * было сделано раньше.
  *
  * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
  * клиенты и проекты со своими сводками, деньги, отчёты клиенту, настройки.
@@ -44,6 +46,14 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (bridgeMissing) return;
+    // Выбранная тема (БП7). До ответа окно показывает системную — её задают
+    // значения по умолчанию в theme.css, так что пустого кадра не бывает.
+    api()
+      .themes.current()
+      .then((theme) => applyTheme(document.documentElement, theme))
+      .catch(() => {
+        // Без темы приложение работает в системной.
+      });
     api()
       .getAppInfo()
       .then(setInfo)

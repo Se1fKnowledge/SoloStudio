@@ -245,6 +245,16 @@ if (written.reports !== undefined) {
   printReport(written.reports);
 }
 
+if (written.themes !== undefined) {
+  console.log('    темы оформления (БП7):');
+  printReport(written.themes);
+}
+
+if (written.backup !== undefined) {
+  console.log('    резервная копия (БТ5):');
+  printReport(written.backup);
+}
+
 console.log('    запуск 2 — читаю их в новом процессе');
 const read = runApp(
   executable,

@@ -8,6 +8,10 @@
  * схемой в electron/db/schema.ts, и компилятор проверяет это структурно.
  */
 
+import type { ResolvedTheme, ThemeInfo } from './themes';
+
+export type { ResolvedTheme, ThemeInfo };
+
 /** Сведения о запущенном приложении — для диагностики и раздела «О программе». */
 export interface AppInfo {
   appVersion: string;
@@ -670,6 +674,19 @@ export interface AppSettings {
   gridStepMinutes: number;
   /** Сколько недель показывать на таймлайне планирования. */
   planWeeks: number;
+  /** Тема оформления: system, light, dark или file:<имя файла> (БП7). */
+  theme: string;
+}
+
+// ─────────────────────────────────────────────── резервная копия (БТ5)
+
+/** Что лежит в файле резервной копии — показывается до импорта. */
+export interface BackupSummary {
+  appVersion: string;
+  exportedAt: string;
+  schema: number;
+  /** Число строк по таблицам. */
+  counts: Record<string, number>;
 }
 
 export interface TimerState {
@@ -794,6 +811,25 @@ export interface SoloStudioApi {
     get(): Promise<AppSettings>;
     save(patch: Partial<AppSettings>): Promise<AppSettings>;
   };
+  themes: {
+    list(): Promise<ThemeInfo[]>;
+    /** Тема из настроек, готовая к применению. */
+    current(): Promise<ResolvedTheme>;
+    /** Выбрать тему: сохраняет выбор и возвращает её. */
+    choose(id: string): Promise<ResolvedTheme>;
+    /** Открыть папку тем в проводнике. */
+    openFolder(): Promise<void>;
+    /** Положить в папку тем заготовку на основе светлой или тёмной темы. */
+    createTemplate(base: 'light' | 'dark'): Promise<ThemeInfo>;
+  };
+  backup: {
+    /** Сохранить копию всех данных. Путь или null, если человек передумал. */
+    export(): Promise<string | null>;
+    /** Выбрать файл копии и проверить его. Ничего не меняет. */
+    pickImport(): Promise<BackupSummary | null>;
+    /** Заменить данные выбранной копией и перезапустить приложение. */
+    confirmImport(): Promise<void>;
+  };
   /** Подписка на события главного процесса. Возвращает функцию отписки. */
   onTimerEvent(listener: (event: TimerEvent) => void): () => void;
 }
@@ -867,6 +903,15 @@ export const IPC = {
   sessionsUpdate: 'sessions:update',
   sessionsRemove: 'sessions:remove',
   sessionsConfirm: 'sessions:confirm',
+
+  themesList: 'themes:list',
+  themesCurrent: 'themes:current',
+  themesChoose: 'themes:choose',
+  themesOpenFolder: 'themes:open-folder',
+  themesTemplate: 'themes:template',
+  backupExport: 'backup:export',
+  backupPick: 'backup:pick',
+  backupConfirm: 'backup:confirm',
 
   settingsGet: 'settings:get',
   settingsSave: 'settings:save',

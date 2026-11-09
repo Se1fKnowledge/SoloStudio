@@ -44,6 +44,8 @@ import * as billing from './services/billing';
 import * as finance from './services/finance';
 import * as reports from './services/reports';
 import { reportFileName, reportHtml, writeReportFile } from './services/report-export';
+import * as themes from './services/themes';
+import * as backup from './services/backup';
 
 /**
  * Ключи запуска для самопроверок:
@@ -160,6 +162,9 @@ const EXPORT_FILTERS: Record<ReportFormat, { name: string; extensions: string[] 
 
 /** Файлы отчётов, сохранённые за этот запуск. */
 const exportedFiles = new Set<string>();
+
+/** Проверенная копия, ждущая подтверждения импорта. */
+let pendingImport: ReturnType<typeof backup.readBackup>['backup'] | null = null;
 
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC.appInfo, () => collectAppInfo());
@@ -368,6 +373,68 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.sessionsConfirm, (_event, ids: string[], confirmed: boolean) =>
     sessions.confirmSessions(ids, confirmed)
   );
+
+  // ── темы (БП7) ──
+  ipcMain.handle(IPC.themesList, () => themes.listThemes());
+  ipcMain.handle(IPC.themesCurrent, () => themes.currentTheme());
+  ipcMain.handle(IPC.themesChoose, (_event, id: string) => {
+    const resolved = themes.resolveTheme(id);
+    saveSettings({ theme: resolved.id });
+    return resolved;
+  });
+  ipcMain.handle(IPC.themesOpenFolder, async () => {
+    await shell.openPath(themes.themesFolder());
+  });
+  ipcMain.handle(IPC.themesTemplate, (_event, base: 'light' | 'dark') =>
+    themes.createThemeTemplate(base === 'dark' ? 'dark' : 'light')
+  );
+
+  // ── резервная копия (БТ5) ──
+  ipcMain.handle(IPC.backupExport, async (event): Promise<string | null> => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const options = {
+      title: 'Сохранить резервную копию',
+      defaultPath: join(app.getPath('documents'), `SoloStudio — копия ${stamp}.json`),
+      filters: [{ name: 'Резервная копия SoloStudio', extensions: ['json'] }]
+    };
+    const choice =
+      owner === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(owner, options);
+    if (choice.canceled || choice.filePath === undefined) return null;
+    backup.writeBackup(choice.filePath);
+    exportedFiles.add(choice.filePath);
+    return choice.filePath;
+  });
+  ipcMain.handle(IPC.backupPick, async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      title: 'Загрузить резервную копию',
+      properties: ['openFile' as const],
+      filters: [{ name: 'Резервная копия SoloStudio', extensions: ['json'] }]
+    };
+    const choice =
+      owner === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(owner, options);
+    const path = choice.filePaths[0];
+    pendingImport = null;
+    if (choice.canceled || path === undefined) return null;
+    // Файл выбирает главный процесс и держит у себя: интерфейс подтверждает
+    // импорт, но не может подсунуть другой путь.
+    const checked = backup.readBackup(path);
+    pendingImport = checked.backup;
+    return checked.summary;
+  });
+  ipcMain.handle(IPC.backupConfirm, () => {
+    if (pendingImport === null) throw new Error('Сначала выберите файл копии');
+    backup.importBackup(pendingImport);
+    pendingImport = null;
+    // Перезапуск сбрасывает всё, что жило в памяти поверх старых данных:
+    // таймер, планировщик перерывов, открытые экраны. Незакрытый отрезок из
+    // копии подхватит обычное восстановление при запуске (БП5).
+    stopScheduler();
+    closeDatabase();
+    app.relaunch();
+    app.exit(0);
+  });
 
   // ── настройки ──
   ipcMain.handle(IPC.settingsGet, () => getSettings());

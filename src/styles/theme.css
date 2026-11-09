@@ -43,6 +43,42 @@
   }
 }
 
+/* Явный выбор темы в настройках (БП7) побеждает системную: у селектора
+   с атрибутом специфичность выше, чем у :root внутри @media. Значения
+   дублируют блоки выше — они же лежат в src/shared/themes.ts как основа для
+   своих тем. Своя тема задаёт переменные прямо на <html>, поверх этих. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --ss-bg: #f4f6f9;
+  --ss-surface: #ffffff;
+  --ss-surface-2: #eff1f6;
+  --ss-line: #e2e6ee;
+  --ss-ink: #0d1017;
+  --ss-ink-2: #59616f;
+  --ss-ink-3: #8b93a5;
+  --ss-accent: #4c5ce8;
+  --ss-accent-ink: #ffffff;
+  --ss-ok: #0d8f5b;
+  --ss-warn: #a86a0c;
+  --ss-danger: #cb3245;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ss-bg: #0a0c11;
+  --ss-surface: #14171f;
+  --ss-surface-2: #1b1f29;
+  --ss-line: #242a36;
+  --ss-ink: #e9ecf3;
+  --ss-ink-2: #99a2b5;
+  --ss-ink-3: #6d7688;
+  --ss-accent: #8b96ff;
+  --ss-accent-ink: #0b0d15;
+  --ss-ok: #3fc98a;
+  --ss-warn: #e0a53f;
+  --ss-danger: #f2707f;
+}
+
 /* «inline» — потому что значения ссылаются на другие переменные:
    так Tailwind подставляет var(), а не вычисляет цвет на этапе сборки,
    и подмена темы во время работы приложения продолжает действовать. */

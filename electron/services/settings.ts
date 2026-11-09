@@ -27,7 +27,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   /** Шаг разметки сетки недели: получасовые деления читаются легче всего. */
   gridStepMinutes: 30,
   /** Четыре недели на таймлайне: месяц вперёд — привычный горизонт. */
-  planWeeks: 4
+  planWeeks: 4,
+  /** Тема как в системе: светлая днём, тёмная ночью — если так настроена ОС. */
+  theme: 'system'
 };
 
 function parse<K extends keyof AppSettings>(key: K, raw: string): AppSettings[K] {
