@@ -11,11 +11,14 @@ import type { TagRow } from '@shared/ipc-api';
  */
 export function TagPicker({
   selected,
-  onChange
+  onChange,
+  onPending
 }: {
   selected: string[];
+  onPending?: (pending: boolean) => void;
   onChange: (tagIds: string[]) => void;
 }): ReactElement {
+  const [problem, setProblem] = useState(false);
   const [all, setAll] = useState<TagRow[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -35,17 +38,16 @@ export function TagPicker({
     const name = draft.trim();
     if (name === '' || busy) return;
     setBusy(true);
+    setProblem(false);
     void api()
       .tags.create(name)
       .then((tag) => {
         setAll((rows) => (rows.some((row) => row.id === tag.id) ? rows : [...rows, tag]));
         if (!selected.includes(tag.id)) onChange([...selected, tag.id]);
         setDraft('');
+        onPending?.(false);
       })
-      .catch(() => {
-        // Ошибка создания тега не должна мешать сохранить сам отрезок:
-        // теги — дополнение, а не обязательное поле.
-      })
+      .catch(() => setProblem(true))
       .finally(() => setBusy(false));
   }
 
@@ -60,6 +62,8 @@ export function TagPicker({
             <button
               key={tag.id}
               type="button"
+              disabled={busy}
+              aria-pressed={on}
               onClick={() => toggle(tag.id)}
               className={`rounded-full border px-2.5 py-1 text-xs ${
                 on ? 'border-transparent text-white' : 'border-line text-ink-2 hover:bg-surface-2'
@@ -75,7 +79,13 @@ export function TagPicker({
           className="w-36 rounded-full border border-dashed border-line bg-transparent px-2.5 py-1 text-xs outline-none focus:border-accent"
           placeholder="+ новый тег"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          disabled={busy}
+          aria-label="Новый тег"
+          onChange={(event) => {
+            setDraft(event.target.value);
+            onPending?.(event.target.value.trim() !== '');
+            setProblem(false);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               // Иначе Enter отправил бы всю форму, не заведя тег.
@@ -83,8 +93,17 @@ export function TagPicker({
               add();
             }
           }}
-          onBlur={add}
         />
+        {draft.trim() && (
+          <button type="button" className="text-xs text-accent" disabled={busy} onClick={add}>
+            Добавить тег
+          </button>
+        )}
+        {problem && (
+          <span role="alert" className="text-xs text-danger">
+            Не удалось добавить тег
+          </span>
+        )}
       </div>
     </div>
   );
