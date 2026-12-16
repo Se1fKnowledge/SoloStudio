@@ -1,3 +1,4 @@
+import { isCalendarDay } from '../../src/shared/dates';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, tasks } from '../db/schema';
@@ -18,12 +19,14 @@ import type { PlanFilter, PlanRow, TaskRow } from '../../src/shared/ipc-api';
  * намеченная на один день, имеет одинаковые начало и конец.
  */
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 export function listPlan(filter: PlanFilter): PlanRow[] {
   const db = openDatabase();
 
-  const conditions = [isNull(tasks.archivedAt)];
+  const conditions = [
+    isNull(tasks.archivedAt),
+    isNull(projects.archivedAt),
+    isNull(clients.archivedAt)
+  ];
   if (filter.projectId !== null) conditions.push(eq(tasks.projectId, filter.projectId));
 
   const rows = db
@@ -65,7 +68,7 @@ export function setTaskPlan(id: string, from: string | null, to: string | null):
     throw new Error('У плана должны быть обе границы или ни одной');
   }
   if (from !== null && to !== null) {
-    if (!DATE.test(from) || !DATE.test(to)) {
+    if (!isCalendarDay(from) || !isCalendarDay(to)) {
       throw new Error(`Неверная дата плана: ${from} — ${to}`);
     }
     // Строки «ГГГГ-ММ-ДД» сравниваются как обычные строки, и это не

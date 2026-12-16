@@ -1,8 +1,9 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, tasks } from '../db/schema';
+import { clients, projects, tasks, taskTags } from '../db/schema';
 import { newId } from './ids';
 import { setClientTags } from './overview';
+import { isCalendarDay } from '../../src/shared/dates';
 import { parseMinor } from '../../src/shared/money';
 import type {
   ClientInput,
@@ -38,7 +39,7 @@ function normaliseDate(value: string | null): string | null {
   if (value === null) return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) throw new Error(`Неверная дата: ${trimmed}`);
+  if (!isCalendarDay(trimmed)) throw new Error(`Неверная дата: ${trimmed}`);
   return trimmed;
 }
 
@@ -139,6 +140,9 @@ function getProject(id: string): ProjectRow {
 
 /** Общая часть создания и изменения: разбор сумм и дат. */
 function projectFields(input: ProjectInput) {
+  if (input.startsOn && input.endsOn && input.startsOn > input.endsOn) {
+    throw new Error('Срок проекта раньше даты начала');
+  }
   const currencyCode = input.currency.trim() || 'RUB';
   return {
     name: requireText(input.name, 'название проекта'),
@@ -157,7 +161,7 @@ export function createProject(input: ProjectInput): ProjectRow {
   const db = openDatabase();
   // Проверяем клиента заранее, чтобы вместо нарушения внешнего ключа
   // пользователь получил понятное сообщение.
-  getClient(input.clientId);
+  if (getClient(input.clientId).archivedAt !== null) throw new Error('Клиент в архиве');
 
   const row = {
     id: newId('prj'),
@@ -205,7 +209,18 @@ function getTask(id: string): TaskRow {
   return row as TaskRow;
 }
 
+function writeTags(tx: ReturnType<typeof openDatabase>, id: string, ids?: string[]): void {
+  if (ids === undefined) return;
+  tx.delete(taskTags).where(eq(taskTags.taskId, id)).run();
+  for (const tagId of new Set(ids)) tx.insert(taskTags).values({ taskId: id, tagId }).run();
+}
+
 function taskFields(input: TaskInput, currencyCode: string) {
+  if (Boolean(input.plannedFrom) !== Boolean(input.plannedTo))
+    throw new Error('Укажите обе даты плана или оставьте обе пустыми');
+  if (input.plannedFrom && input.plannedTo && input.plannedFrom > input.plannedTo) {
+    throw new Error('Конец плана раньше начала');
+  }
   return {
     title: requireText(input.title, 'название задачи'),
     description: input.description.trim(),
@@ -226,6 +241,9 @@ export function createTask(input: TaskInput): TaskRow {
   const db = openDatabase();
   const project = getProject(input.projectId);
 
+  if (project.archivedAt !== null || getClient(project.clientId).archivedAt !== null) {
+    throw new Error('Выберите действующий проект и клиента');
+  }
   // Новая задача становится последней в своей колонке доски.
   const siblings = listTasks(input.projectId).filter((task) => task.status === input.status);
   const boardOrder = siblings.reduce((max, task) => Math.max(max, task.boardOrder), -1) + 1;
@@ -238,14 +256,21 @@ export function createTask(input: TaskInput): TaskRow {
     createdAt: Date.now(),
     archivedAt: null
   };
-  db.insert(tasks).values(row).run();
+  db.transaction((tx) => {
+    tx.insert(tasks).values(row).run();
+    writeTags(tx, row.id, input.tagIds);
+  });
   return row as TaskRow;
 }
 
 export function updateTask(id: string, input: TaskInput): TaskRow {
   const db = openDatabase();
   const project = getProject(input.projectId);
-  db.update(tasks).set(taskFields(input, project.currency)).where(eq(tasks.id, id)).run();
+  if (getTask(id).projectId !== project.id) throw new Error('У задачи другой проект');
+  db.transaction((tx) => {
+    tx.update(tasks).set(taskFields(input, project.currency)).where(eq(tasks.id, id)).run();
+    writeTags(tx, id, input.tagIds);
+  });
   return getTask(id);
 }
 
@@ -287,7 +312,7 @@ export function listAllProjects(): ProjectPickerRow[] {
     })
     .from(projects)
     .innerJoin(clients, eq(projects.clientId, clients.id))
-    .where(isNull(projects.archivedAt))
+    .where(and(isNull(projects.archivedAt), isNull(clients.archivedAt)))
     .orderBy(asc(clients.name), asc(projects.name))
     .all();
 }
@@ -305,7 +330,7 @@ export function listAllTasks(): TaskPickerRow[] {
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(clients, eq(projects.clientId, clients.id))
-    .where(isNull(tasks.archivedAt))
+    .where(and(isNull(tasks.archivedAt), isNull(projects.archivedAt), isNull(clients.archivedAt)))
     .orderBy(asc(clients.name), asc(projects.name), asc(tasks.title))
     .all();
 }

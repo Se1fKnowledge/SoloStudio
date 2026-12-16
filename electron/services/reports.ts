@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, max } from 'd
 import { openDatabase } from '../db';
 import { clients, projects, reports, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { dayKey, startOfDay } from '../../src/shared/dates';
+import { currentZone, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
 import type {
   FinanceRange,
   ReportDocument,
@@ -37,7 +37,6 @@ import type {
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function bounds(range: FinanceRange): { from: number; to: number } {
   if (!DATE.test(range.from) || !DATE.test(range.to)) {
@@ -45,7 +44,7 @@ function bounds(range: FinanceRange): { from: number; to: number } {
   }
   if (range.to < range.from) throw new Error('Конец периода раньше начала');
   // Конец включительный: отчёт «по тридцатое» захватывает весь день.
-  return { from: startOfDay(range.from), to: startOfDay(range.to) + DAY_MS - 1 };
+  return { from: startOfDay(range.from), to: endOfDay(range.to) };
 }
 
 /** Сложить суммы по валютам, не смешивая их. */
@@ -178,6 +177,7 @@ function collect(request: ReportRequest): Collected {
     clientId: project.project.clientId,
     sessionIds,
     document: {
+      timeZone: currentZone(),
       reportId: null,
       number: null,
       issuedAt: null,

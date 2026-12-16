@@ -1,7 +1,11 @@
+import { tagsByTask } from './tags';
+import { sumByCurrency } from '../../src/shared/money';
+import { dayKey, startOfDay } from '../../src/shared/dates';
 import { and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clientTags, clients, projects, tags, tasks, workSessions } from '../db/schema';
 import type {
+  ReportTotal,
   ActivityRow,
   ClientCard,
   ClientDetail,
@@ -30,30 +34,26 @@ import type {
 
 /** Границы периода в миллисекундах. `null` — без ограничения. */
 export function periodBounds(period: Period, now = Date.now()): { from: number; to: number } {
-  const date = new Date(now);
-  const year = date.getFullYear();
-
-  if (period === 'month') {
-    return { from: new Date(year, date.getMonth(), 1).getTime(), to: now };
-  }
+  const today = dayKey(now);
+  const year = today.slice(0, 4);
+  const month = Number(today.slice(5, 7));
+  if (period === 'month') return { from: startOfDay(today.slice(0, 7) + '-01'), to: now };
   if (period === 'quarter') {
-    const quarterStart = Math.floor(date.getMonth() / 3) * 3;
-    return { from: new Date(year, quarterStart, 1).getTime(), to: now };
+    const first = Math.floor((month - 1) / 3) * 3 + 1;
+    return { from: startOfDay(year + '-' + String(first).padStart(2, '0') + '-01'), to: now };
   }
-  if (period === 'year') {
-    return { from: new Date(year, 0, 1).getTime(), to: now };
-  }
+  if (period === 'year') return { from: startOfDay(year + '-01-01'), to: now };
   return { from: 0, to: now };
 }
 
 interface Totals {
   minutes: number;
-  amountMinor: number;
+  totals: ReportTotal[];
   lastActivityAt: number | null;
 }
 
 function emptyTotals(): Totals {
-  return { minutes: 0, amountMinor: 0, lastActivityAt: null };
+  return { minutes: 0, totals: [], lastActivityAt: null };
 }
 
 /**
@@ -67,23 +67,24 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
   const rows = db
     .select({
       projectId: workSessions.projectId,
+      currency: workSessions.currency,
       minutes: sql<number>`sum(${workSessions.minutes})`,
       amount: sql<number>`sum(case when ${workSessions.isBillable} = 1 then ${workSessions.amountMinor} else 0 end)`,
       last: sql<number>`max(${workSessions.startedAt})`
     })
     .from(workSessions)
     .where(and(gte(workSessions.startedAt, from), lte(workSessions.startedAt, to)))
-    .groupBy(workSessions.projectId)
+    .groupBy(workSessions.projectId, workSessions.currency)
     .all();
 
   const result = new Map<string, Totals>();
   for (const row of rows) {
     if (row.projectId === null) continue;
-    result.set(row.projectId, {
-      minutes: Number(row.minutes) || 0,
-      amountMinor: Number(row.amount) || 0,
-      lastActivityAt: row.last === null ? null : Number(row.last)
-    });
+    const value = result.get(row.projectId) ?? emptyTotals();
+    value.minutes += Number(row.minutes) || 0;
+    value.totals.push({ currency: row.currency, amountMinor: Number(row.amount) || 0 });
+    value.lastActivityAt = Math.max(value.lastActivityAt ?? 0, Number(row.last)) || null;
+    result.set(row.projectId, value);
   }
   return result;
 }
@@ -128,18 +129,21 @@ export function listClientCards(period: Period): ClientCard[] {
 
   const projectRows = db.select().from(projects).where(isNull(projects.archivedAt)).all();
   const totals = totalsByProject(from, to);
-  const tagMap = tagsFor(clientTags, clientRows.map((row) => row.id));
+  const tagMap = tagsFor(
+    clientTags,
+    clientRows.map((row) => row.id)
+  );
 
   return clientRows.map((client) => {
     const own = projectRows.filter((project) => project.clientId === client.id);
-    const sums = own.reduce<Totals>((acc, project) => {
-      const value = totals.get(project.id) ?? emptyTotals();
-      return {
-        minutes: acc.minutes + value.minutes,
-        amountMinor: acc.amountMinor + value.amountMinor,
-        lastActivityAt: Math.max(acc.lastActivityAt ?? 0, value.lastActivityAt ?? 0) || null
-      };
-    }, emptyTotals());
+    const sums = emptyTotals();
+    for (const project of own) {
+      const value = totals.get(project.id);
+      if (!value) continue;
+      sums.minutes += value.minutes;
+      sums.totals.push(...value.totals);
+      sums.lastActivityAt = Math.max(sums.lastActivityAt ?? 0, value.lastActivityAt ?? 0) || null;
+    }
 
     return {
       id: client.id,
@@ -151,10 +155,7 @@ export function listClientCards(period: Period): ClientCard[] {
       projectsCount: own.length,
       activeProjectsCount: own.filter((project) => project.completedAt === null).length,
       minutes: sums.minutes,
-      amountMinor: sums.amountMinor,
-      // Валюта берётся у первого проекта: смешивать валюты в одной сумме
-      // нельзя, поэтому здесь она справочная, а разбивка — в карточке клиента.
-      currency: own[0]?.currency ?? 'RUB',
+      totals: sumByCurrency(sums.totals),
       lastActivityAt: sums.lastActivityAt,
       tags: tagMap.get(client.id) ?? []
     };
@@ -194,7 +195,7 @@ export function clientDetail(id: string, period: Period): ClientDetail {
         currency: project.currency,
         completedAt: project.completedAt,
         minutes: value.minutes,
-        amountMinor: value.amountMinor
+        totals: value.totals
       };
     })
   };
@@ -204,14 +205,16 @@ export function clientDetail(id: string, period: Period): ClientDetail {
 export function earningsByClient(period: Period): EarningSlice[] {
   const cards = listClientCards(period);
   return cards
-    .filter((card) => card.amountMinor > 0)
-    .map((card) => ({
-      id: card.id,
-      label: card.name,
-      amountMinor: card.amountMinor,
-      currency: card.currency,
-      minutes: card.minutes
-    }))
+    .flatMap((card) =>
+      card.totals
+        .filter((row) => row.amountMinor > 0)
+        .map((row) => ({
+          id: card.id,
+          label: card.name,
+          ...row,
+          minutes: card.minutes
+        }))
+    )
     .sort((a, b) => b.amountMinor - a.amountMinor);
 }
 
@@ -233,14 +236,14 @@ export function activityByDay(period: Period, clientId: string | null): Activity
   const byDay = new Map<string, ActivityRow>();
   for (const row of rows) {
     if (clientId !== null && row.clientId !== clientId) continue;
-    const date = new Date(row.session.startedAt);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-      date.getDate()
-    ).padStart(2, '0')}`;
+    const key = dayKey(row.session.startedAt);
 
-    const entry = byDay.get(key) ?? { day: key, minutes: 0, amountMinor: 0, sessions: 0 };
+    const entry: ActivityRow = byDay.get(key) ?? { day: key, minutes: 0, totals: [], sessions: 0 };
     entry.minutes += row.session.minutes;
-    if (row.session.isBillable === 1) entry.amountMinor += row.session.amountMinor;
+    if (row.session.isBillable === 1) {
+      const { amountMinor, currency } = row.session;
+      entry.totals = sumByCurrency([...entry.totals, { amountMinor, currency }]);
+    }
     entry.sessions += 1;
     byDay.set(key, entry);
   }
@@ -254,7 +257,7 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
   const { from, to } = periodBounds(period);
   const totals = totalsByProject(from, to);
 
-  const conditions = [isNull(projects.archivedAt)];
+  const conditions = [isNull(projects.archivedAt), isNull(clients.archivedAt)];
   if (clientId !== null) conditions.push(eq(projects.clientId, clientId));
 
   const rows = db
@@ -276,7 +279,7 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
       ...(row.project as ProjectRow),
       clientName: row.clientName,
       minutes: value.minutes,
-      amountMinor: value.amountMinor,
+      totals: value.totals,
       /** Оплачиваемый ли проект: у него есть ставка или фиксированная сумма. */
       isBillable: row.project.rateMinorPerHour !== null || row.project.fixedFeeMinor !== null,
       // Границы работ: от начала (своя дата проекта или первая сессия) до
@@ -357,28 +360,31 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
     )
     .all();
 
-  const byTask = new Map<string, { minutes: number; amountMinor: number }>();
+  const byTask = new Map<string, Totals>();
+  const totals: ReportTotal[] = [];
   let minutes = 0;
-  let amountMinor = 0;
   for (const session of sessions) {
     minutes += session.minutes;
-    if (session.isBillable === 1) amountMinor += session.amountMinor;
+    const value = { amountMinor: session.amountMinor, currency: session.currency };
+    if (session.isBillable === 1) totals.push(value);
     if (session.taskId === null) continue;
-    const entry = byTask.get(session.taskId) ?? { minutes: 0, amountMinor: 0 };
+    const entry = byTask.get(session.taskId) ?? emptyTotals();
     entry.minutes += session.minutes;
-    if (session.isBillable === 1) entry.amountMinor += session.amountMinor;
+    if (session.isBillable === 1) entry.totals.push(value);
     byTask.set(session.taskId, entry);
   }
+  const taskTags = tagsByTask(taskRows.map((row) => row.id));
 
   return {
     ...(row.project as ProjectRow),
     clientName: row.clientName,
     minutes,
-    amountMinor,
+    totals: sumByCurrency(totals),
     tasks: taskRows.map((task) => ({
       ...(task as TaskRow),
       minutes: byTask.get(task.id)?.minutes ?? 0,
-      amountMinor: byTask.get(task.id)?.amountMinor ?? 0
+      totals: sumByCurrency(byTask.get(task.id)?.totals ?? []),
+      tags: taskTags.get(task.id) ?? []
     }))
   };
 }
@@ -387,14 +393,14 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
 export function earningsByTask(projectId: string, period: Period): EarningSlice[] {
   const detail = projectDetail(projectId, period);
   return detail.tasks
-    .filter((task) => task.minutes > 0)
-    .map((task) => ({
-      id: task.id,
-      label: task.title,
-      amountMinor: task.amountMinor,
-      currency: detail.currency,
-      minutes: task.minutes
-    }))
+    .flatMap((task) =>
+      task.totals.map((total) => ({
+        id: task.id,
+        label: task.title,
+        minutes: task.minutes,
+        ...total
+      }))
+    )
     .sort((a, b) => b.minutes - a.minutes);
 }
 

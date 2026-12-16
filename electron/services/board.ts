@@ -21,7 +21,11 @@ import type { BoardCard, BoardFilter, TaskRow, TaskStatus } from '../../src/shar
 export function listBoard(filter: BoardFilter): BoardCard[] {
   const db = openDatabase();
 
-  const conditions = [isNull(tasks.archivedAt)];
+  const conditions = [
+    isNull(tasks.archivedAt),
+    isNull(projects.archivedAt),
+    isNull(clients.archivedAt)
+  ];
   if (filter.projectId !== null) conditions.push(eq(tasks.projectId, filter.projectId));
   if (filter.billableOnly) conditions.push(eq(tasks.isBillable, 1));
 
