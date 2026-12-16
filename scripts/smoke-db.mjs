@@ -116,7 +116,10 @@ function assertNativeBinaryPackaged(executable) {
       ? resolve(executableDir, '../Resources')
       : join(executableDir, 'resources');
 
-  const prebuildsDir = join(resourcesDir, 'app.asar.unpacked/node_modules/better-sqlite3/prebuilds');
+  const prebuildsDir = join(
+    resourcesDir,
+    'app.asar.unpacked/node_modules/better-sqlite3/prebuilds'
+  );
 
   if (!existsSync(prebuildsDir)) {
     fail(
@@ -188,7 +191,8 @@ function runApp(executable, args, reportPath, label) {
 
 function printReport(report) {
   for (const [key, value] of Object.entries(report)) {
-    const shown = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+    const shown =
+      value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
     console.log(`    ${key.padEnd(22)} ${shown}`);
   }
 }
@@ -205,9 +209,14 @@ if (native.foreign.length > 0) {
 }
 
 console.log('\n  Фаза 1: нативный модуль и доступ к SQLite');
+const dbDataDir = mkdtempSync(join(tmpdir(), 'solostudio-sqlite-'));
+cleanup.push(dbDataDir);
 const dbReport = runApp(
   executable,
-  [`--smoke-db=${join(tmpdir(), `solostudio-smoke-${process.pid}.json`)}`],
+  [
+    `--user-data-dir=${dbDataDir}`,
+    `--smoke-db=${join(tmpdir(), `solostudio-smoke-${process.pid}.json`)}`
+  ],
   join(tmpdir(), `solostudio-smoke-${process.pid}.json`),
   'фаза 1'
 );
@@ -271,7 +280,10 @@ if (written.clientId === undefined || read.clients !== 1 || read.tasks !== 4) {
 if (read.reportsAfterRestart?.list?.join(',') !== '2:выдан,1:отозван') {
   fail('Фаза 2: выданные отчёты не пережили перезапуск.');
 }
-if (read.boardAfterRestart?.todo?.[0] !== 'Третья' || read.boardAfterRestart?.doing?.[0] !== 'Первая') {
+if (
+  read.boardAfterRestart?.todo?.[0] !== 'Третья' ||
+  read.boardAfterRestart?.doing?.[0] !== 'Первая'
+) {
   fail('Фаза 2: порядок карточек на доске не пережил перезапуск.');
 }
 
@@ -296,7 +308,11 @@ printReport(startedReport);
 console.log('    запуск 2 — нахожу незакрытую сессию и закрываю её (БП5)');
 const recovered = runApp(
   executable,
-  [`--user-data-dir=${timerDataDir}`, `--smoke-timer=${recoverReportPath}`, '--smoke-phase=recover'],
+  [
+    `--user-data-dir=${timerDataDir}`,
+    `--smoke-timer=${recoverReportPath}`,
+    '--smoke-phase=recover'
+  ],
   recoverReportPath,
   'фаза 3, восстановление'
 );
@@ -319,7 +335,11 @@ const rendererReportPath = join(tmpdir(), `solostudio-renderer-${process.pid}.js
 
 const renderer = runApp(
   executable,
-  [`--user-data-dir=${rendererDataDir}`, `--smoke-renderer=${rendererReportPath}`],
+  [
+    `--user-data-dir=${rendererDataDir}`,
+    `--smoke-renderer=${rendererReportPath}`,
+    '--smoke-phase=workflow'
+  ],
   rendererReportPath,
   'фаза 4'
 );
