@@ -1,3 +1,4 @@
+import { minutesOfDay } from './dates';
 /**
  * Геометрия сетки тайм-блокинга.
  *
@@ -82,15 +83,18 @@ export function sliceForDay(
 
   return {
     topMinutes,
-    lengthMinutes: Math.max(0, bottomMinutes - topMinutes),
+    // В повторный осенний час окончание может выглядеть раньше начала.
+    lengthMinutes:
+      bottomMinutes > topMinutes
+        ? bottomMinutes - topMinutes
+        : Math.min(1440 - topMinutes, (to - from) / 60_000),
     cutStart: startedAt < dayStart,
     cutEnd: endedAt > dayEnd
   };
 }
 
 function minutesOfDayLocal(ms: number): number {
-  const date = new Date(ms);
-  return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
+  return minutesOfDay(ms) + new Date(ms).getUTCSeconds() / 60;
 }
 
 /**
@@ -133,7 +137,11 @@ export interface Lane {
  */
 export function layoutDay(items: { topMinutes: number; lengthMinutes: number }[]): Lane[] {
   const order = items
-    .map((item, index) => ({ index, top: item.topMinutes, bottom: item.topMinutes + item.lengthMinutes }))
+    .map((item, index) => ({
+      index,
+      top: item.topMinutes,
+      bottom: item.topMinutes + item.lengthMinutes
+    }))
     .sort((a, b) => a.top - b.top || a.bottom - b.bottom);
 
   const result: Lane[] = items.map(() => ({ lane: 0, lanes: 1 }));

@@ -85,3 +85,20 @@ export function amountMinor(minutes: number, ratePerHourMinor: number): number {
   if (total >= 0) return remainder * 2 >= 60 ? quotient + 1 : quotient;
   return -remainder * 2 >= 60 ? quotient - 1 : quotient;
 }
+
+/** Суммы в разных валютах нельзя складывать без курса пересчёта. */
+type Money = { amountMinor: number; currency: string };
+export function sumByCurrency(rows: Money[]): Money[] {
+  const sums = new Map<string, number>();
+  for (const row of rows) {
+    sums.set(row.currency, (sums.get(row.currency) ?? 0) + row.amountMinor);
+  }
+  return [...sums].map(([currency, amountMinor]) => ({ currency, amountMinor }));
+}
+export function formatTotals(rows: Money[]): string {
+  return (
+    sumByCurrency(rows)
+      .map((row) => formatMinor(row.amountMinor, row.currency))
+      .join(' · ') || '—'
+  );
+}
