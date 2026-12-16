@@ -46,7 +46,8 @@ export default defineConfig({
       // они крошечные, а разбирать их стектрейсы проще без минификации.
       minify: 'esbuild',
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/index.html') }
+        input: { index: resolve(__dirname, 'src/index.html') },
+        output: { manualChunks: { calendar: ['@js-temporal/polyfill'] } }
       }
     }
   }

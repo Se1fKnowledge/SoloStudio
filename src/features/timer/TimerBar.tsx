@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react';
+import { Icon } from '@shared/ui/Icon';
 import { useNow } from '@/clock';
 import { formatElapsed, elapsedMs } from '@shared/timer-math';
 import { formatMinor } from '@shared/money';
@@ -99,7 +100,7 @@ export function TimerBar(): ReactElement {
   }
 
   return (
-    <section className="flex flex-wrap items-center gap-3 rounded-app border border-line bg-surface p-4">
+    <section className="timer-panel flex flex-wrap items-center gap-3 rounded-app border border-line bg-surface p-4">
       <div className="font-mono text-3xl font-semibold text-ink-3">00:00:00</div>
 
       {/* БТ2.7: время можно засекать без задачи и даже без проекта,
@@ -112,7 +113,8 @@ export function TimerBar(): ReactElement {
 
       <input
         className="w-56 rounded-lg border border-line bg-surface-2 px-3 py-2"
-        placeholder="над чем работаете"
+        placeholder="Над чем работаете?"
+        aria-label="Описание работы"
         value={note}
         onChange={(event) => setNote(event.target.value)}
       />
@@ -133,7 +135,7 @@ export function TimerBar(): ReactElement {
           void start({ taskId: target.taskId, projectId: target.projectId, note, isBillable })
         }
       >
-        Запустить
+        <Icon name="play" size={15} /> Запустить
       </button>
     </section>
   );

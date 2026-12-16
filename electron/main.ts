@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { IPC, type AppInfo } from '../src/shared/ipc-api';
 import type {
   AppSettings,
@@ -35,6 +36,7 @@ import * as catalog from './services/catalog';
 import * as sessions from './services/sessions';
 import * as timer from './services/timer';
 import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from './services/scheduler';
+import { setTimeZone } from '../src/shared/dates';
 import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
 import * as board from './services/board';
@@ -491,8 +493,17 @@ function main(): void {
     if (rendererReportPath !== undefined) {
       // Экран обращается к базе через IPC сразу после появления, поэтому
       // соединение открывается до окна — как и в рабочем режиме.
+      const workflow = smokePhase === 'workflow';
+      const profile = argValue('--user-data-dir=');
+      if (workflow && (!profile || profile !== app.getPath('userData') ||
+          !basename(profile).startsWith('solostudio-renderer-') || existsSync(databaseFile()))) {
+        console.error('Для проверки создания задач нужен новый временный профиль.');
+        app.exit(1);
+        return;
+      }
       openDatabase();
-      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath, rendererShotTab);
+      setTimeZone(getSettings().timeZone);
+      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath, rendererShotTab, workflow);
       app.exit(ok ? 0 : 1);
       return;
     }
@@ -500,6 +511,7 @@ function main(): void {
     // Базу открываем до окна: если миграции не применились, лучше узнать об
     // этом сразу и из главного процесса, а не из пустого списка в интерфейсе.
     openDatabase();
+    setTimeZone(getSettings().timeZone);
 
     // БП5: незакрытая сессия после аварийного завершения не теряется.
     // Решение по ней принимает пользователь, поэтому фоновый планировщик

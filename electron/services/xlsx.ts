@@ -1,3 +1,4 @@
+import { minutesOfDay } from '../../src/shared/dates';
 import { deflateRawSync } from 'node:zlib';
 
 /**
@@ -228,9 +229,8 @@ export function excelDate(day: string): number {
 }
 
 /** Время суток (по местным часам) → доля суток. */
-export function excelTime(ms: number): number {
-  const date = new Date(ms);
-  return (date.getHours() * 60 + date.getMinutes()) / 1440;
+export function excelTime(ms: number, zone?: string): number {
+  return minutesOfDay(ms, zone) / 1440;
 }
 
 /** Минуты → доля суток, для формата [h]:mm. */

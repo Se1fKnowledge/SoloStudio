@@ -1,3 +1,4 @@
+import { setTimeZone, validZone } from '../../src/shared/dates';
 import { eq } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { settings } from '../db/schema';
@@ -29,10 +30,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   /** Четыре недели на таймлайне: месяц вперёд — привычный горизонт. */
   planWeeks: 4,
   /** Тема как в системе: светлая днём, тёмная ночью — если так настроена ОС. */
-  theme: 'system'
+  theme: 'system',
+  timeZone: 'system',
+  wipLimit: 0
 };
 
 function parse<K extends keyof AppSettings>(key: K, raw: string): AppSettings[K] {
+  if (key === 'timeZone' && !validZone(raw)) return DEFAULT_SETTINGS[key];
   const fallback = DEFAULT_SETTINGS[key];
   if (typeof fallback === 'boolean') return (raw === 'true') as AppSettings[K];
   if (typeof fallback === 'number') {
@@ -60,6 +64,10 @@ export function getSettings(): AppSettings {
 
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const db = openDatabase();
+  if (patch.timeZone !== undefined && !validZone(patch.timeZone))
+    throw new Error('Неизвестный часовой пояс');
+  if (patch.wipLimit !== undefined && (!Number.isSafeInteger(patch.wipLimit) || patch.wipLimit < 0))
+    throw new Error('Лимит задач должен быть целым неотрицательным числом');
   const now = Date.now();
 
   db.transaction((tx) => {
@@ -76,7 +84,9 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
     }
   });
 
-  return getSettings();
+  const saved = getSettings();
+  setTimeZone(saved.timeZone);
+  return saved;
 }
 
 export function getSetting<K extends keyof AppSettings>(key: K): AppSettings[K] {

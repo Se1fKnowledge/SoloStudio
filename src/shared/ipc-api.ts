@@ -126,6 +126,7 @@ export interface ProjectInput {
 }
 
 export interface TaskInput {
+  tagIds?: string[];
   projectId: string;
   title: string;
   description: string;
@@ -371,6 +372,8 @@ export interface ReportTask {
 
 /** Документ отчёта: черновик или выданный. */
 export interface ReportDocument {
+  /** Пояс на момент формирования. Отсутствует в старых снимках. */
+  timeZone?: string;
   /** null — черновик, ещё не выданный клиенту. */
   reportId: string | null;
   number: number | null;
@@ -417,8 +420,7 @@ export const REPORT_FORMATS: readonly ReportFormat[] = ['pdf', 'csv', 'xlsx'];
 
 /** Откуда брать документ для показа и выгрузки. */
 export type ReportSource =
-  | { kind: 'draft'; request: ReportRequest }
-  | { kind: 'issued'; reportId: string };
+  { kind: 'draft'; request: ReportRequest } | { kind: 'issued'; reportId: string };
 
 // ─────────────────────────────────────────────── тарифы и пересчёт (БП1, БТ1.7)
 
@@ -497,8 +499,7 @@ export interface ClientCard {
   projectsCount: number;
   activeProjectsCount: number;
   minutes: number;
-  amountMinor: number;
-  currency: string;
+  totals: ReportTotal[];
   lastActivityAt: number | null;
   tags: TagRow[];
 }
@@ -519,7 +520,7 @@ export interface ClientDetail {
     currency: string;
     completedAt: number | null;
     minutes: number;
-    amountMinor: number;
+    totals: ReportTotal[];
   }[];
 }
 
@@ -527,7 +528,7 @@ export interface ClientDetail {
 export interface ProjectCard extends ProjectRow {
   clientName: string;
   minutes: number;
-  amountMinor: number;
+  totals: ReportTotal[];
   isBillable: boolean;
   /** Первая и последняя учтённая работа по проекту. */
   firstAt: number | null;
@@ -539,8 +540,8 @@ export interface ProjectCard extends ProjectRow {
 export interface ProjectDetail extends ProjectRow {
   clientName: string;
   minutes: number;
-  amountMinor: number;
-  tasks: (TaskRow & { minutes: number; amountMinor: number })[];
+  totals: ReportTotal[];
+  tasks: (TaskRow & { minutes: number; totals: ReportTotal[]; tags: TagRow[] })[];
 }
 
 /** Доля в заработке — для круговой диаграммы. */
@@ -556,7 +557,7 @@ export interface EarningSlice {
 export interface ActivityRow {
   day: string;
   minutes: number;
-  amountMinor: number;
+  totals: ReportTotal[];
   sessions: number;
 }
 
@@ -664,6 +665,10 @@ export interface ResolvedRate {
 }
 
 export interface AppSettings {
+  /** 'system' или идентификатор IANA. */
+  timeZone: string;
+  /** 0 отключает предупреждения о числе задач в работе. */
+  wipLimit: number;
   idlePauseMinutes: number;
   breakEveryMinutes: number;
   breakDurationMinutes: number;

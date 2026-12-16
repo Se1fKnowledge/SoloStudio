@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Field, inputClass, primaryButton } from '@shared/ui/Field';
-import { CURRENCY_CODES, toInputValue } from '@shared/money';
+import { CURRENCY_CODES, parseMinor, toInputValue } from '@shared/money';
 import type { AppSettings } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { AppearanceSection, BackupSection } from './AppearanceSection';
@@ -35,31 +35,83 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
     toInputValue(settings.defaultRateMinorPerHour, settings.defaultCurrency)
   );
   const [currency, setCurrency] = useState(settings.defaultCurrency);
+  const [timeZone, setZone] = useState(settings.timeZone);
+  const [wipLimit, setWip] = useState(String(settings.wipLimit));
+  const [invalid, setInvalid] = useState('');
   const [saved, setSaved] = useState(false);
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <div className="max-w-xl pb-6">
+      <div className="settings-layout pb-6">
         <form
           className="rounded-app border border-line bg-surface p-5"
+          onChange={() => {
+            setSaved(false);
+            setInvalid('');
+          }}
           onSubmit={(event) => {
             event.preventDefault();
+            let minor: number;
+            try {
+              if (rate.trim() && !/^(?:\d+|\d*[.,]\d{1,2})$/.test(rate.trim().replace(/\s/g, '')))
+                throw new Error();
+              minor = parseMinor(rate, currency) ?? 0;
+            } catch {
+              setInvalid('Введите неотрицательную ставку, например 1500,50');
+              return;
+            }
             void (async () => {
               await saveSettings({
+                timeZone,
+                wipLimit: Number(wipLimit),
                 idlePauseMinutes: Number(idle) || 0,
                 breakEveryMinutes: Number(breakEvery) || 0,
                 breakDurationMinutes: Number(breakDuration) || 10,
                 breakSound,
-                // Ставка по умолчанию разбирается в главном процессе: перевод
-                // строки в копейки живёт там же, где денежные расчёты.
-                defaultRateMinorPerHour: Math.round(Number(rate.replace(',', '.') || 0) * 100),
+                defaultRateMinorPerHour: minor,
                 defaultCurrency: currency
               });
               setSaved(useTimer.getState().error === null);
             })();
           }}
         >
-          <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-ink-3">Таймер</h2>
+          <h2 className="mb-4 font-semibold">Рабочее пространство</h2>
+          <Field
+            label="Рабочий часовой пояс"
+            hint="Определяет границы дней в таймере, финансах и новых отчётах. Длительность работы, суммы и даты плана сохраняются."
+          >
+            <select
+              className={inputClass}
+              aria-label="Рабочий часовой пояс"
+              value={timeZone}
+              onChange={(e) => setZone(e.target.value)}
+            >
+              <option value="system">
+                Как в системе ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+              </option>
+              {zones(timeZone).map((id) => (
+                <option key={id} value={id}>
+                  {cities[id] ? cities[id] + ' · ' : ''}
+                  {id}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            label="Лимит задач в работе"
+            hint="0 — без лимита. Доска предупредит о превышении и позволит продолжить."
+          >
+            <input
+              aria-label="Лимит задач в работе"
+              className={inputClass}
+              type="number"
+              min={0}
+              required
+              value={wipLimit}
+              onChange={(e) => setWip(e.target.value)}
+            />
+          </Field>
+          <h2 className="mb-4 mt-6 font-semibold">Таймер</h2>
 
           <Field
             label="Ставить на паузу после простоя, минут"
@@ -131,9 +183,14 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
             </Field>
           </div>
 
+          {invalid && (
+            <p role="alert" className="mb-3 text-sm text-danger">
+              {invalid}
+            </p>
+          )}
           {error !== null && <p className="mb-3 text-sm text-danger">{error}</p>}
 
-          <div className="flex items-center gap-3">
+          <div className="form-actions flex items-center gap-3">
             <button type="submit" className={primaryButton} disabled={busy}>
               Сохранить
             </button>
@@ -141,15 +198,32 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
           </div>
         </form>
 
-        <p className="mt-4 text-xs text-ink-3">
-          Перерыв ставит таймер на паузу и снимает её сам, когда время вышло. Автопауза по простою
-          отодвигает момент паузы назад на всю длительность простоя, поэтому время, проведённое вне
-          компьютера, в счёт не попадает.
-        </p>
-
-        <AppearanceSection />
-        <BackupSection />
+        <div className="settings-side">
+          <AppearanceSection />
+          <BackupSection />
+        </div>
       </div>
     </div>
   );
+}
+
+const cities: Record<string, string> = {
+  UTC: 'Всемирное время',
+  'Europe/Kaliningrad': 'Калининград',
+  'Europe/Moscow': 'Москва',
+  'Europe/Samara': 'Самара',
+  'Asia/Yekaterinburg': 'Екатеринбург',
+  'Asia/Omsk': 'Омск',
+  'Asia/Novosibirsk': 'Новосибирск',
+  'Asia/Krasnoyarsk': 'Красноярск',
+  'Asia/Irkutsk': 'Иркутск',
+  'Asia/Yakutsk': 'Якутск',
+  'Asia/Vladivostok': 'Владивосток',
+  'Asia/Magadan': 'Магадан',
+  'Asia/Kamchatka': 'Петропавловск-Камчатский'
+};
+function zones(selected: string): string[] {
+  return [
+    ...new Set([...Object.keys(cities), ...Intl.supportedValuesOf('timeZone'), selected])
+  ].filter((zone) => zone !== 'system');
 }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { currency, formatMinor } from '../../src/shared/money';
 import { formatMinutes } from '../../src/shared/timer-math';
-import { formatClock, humanDay } from '../../src/shared/dates';
+import { dayKey, formatClock, humanDay } from '../../src/shared/dates';
 import {
   TASK_STATUS_RU,
   type ReportDocument,
@@ -56,10 +56,8 @@ function marks(work: ReportWork): string[] {
   return result;
 }
 
-function fullDate(ms: number): string {
-  const day = new Date(ms);
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${pad(day.getDate())}.${pad(day.getMonth() + 1)}.${day.getFullYear()}`;
+function fullDate(ms: number, zone?: string): string {
+  return dayKey(ms, zone).split('-').reverse().join('.');
 }
 
 /** Имя файла для диалога сохранения: без знаков, запрещённых в Windows. */
@@ -93,7 +91,7 @@ const escapeHtml = (value: string): string =>
 export function reportHtml(document: ReportDocument): string {
   const status =
     document.revokedAt !== null
-      ? `<div class="stamp revoked">Отозван ${fullDate(document.revokedAt)}</div>`
+      ? `<div class="stamp revoked">Отозван ${fullDate(document.revokedAt, document.timeZone)}</div>`
       : document.issuedAt === null
         ? '<div class="stamp draft">Черновик</div>'
         : '';
@@ -115,7 +113,7 @@ export function reportHtml(document: ReportDocument): string {
               : `${escapeHtml(formatMinor(work.rateMinorPerHour, work.currency))}/ч`;
           return (
             '<tr class="work">' +
-            `<td class="nowrap">${escapeHtml(humanDay(work.day))}<div class="muted">${formatClock(work.startedAt)}–${formatClock(work.endedAt)}</div></td>` +
+            `<td class="nowrap">${escapeHtml(humanDay(work.day))}<div class="muted">${formatClock(work.startedAt, document.timeZone)}–${formatClock(work.endedAt, document.timeZone)}</div></td>` +
             `<td>${note}${tags === '' ? '' : `<div>${tags}</div>`}</td>` +
             `<td class="num">${escapeHtml(formatMinutes(work.minutes))}</td>` +
             `<td class="num">${rate}</td>` +
@@ -151,8 +149,8 @@ export function reportHtml(document: ReportDocument): string {
 
   const issued =
     document.issuedAt === null
-      ? `<div><span class="label">Сформирован</span>${fullDate(document.builtAt)}</div>`
-      : `<div><span class="label">Выдан</span>${fullDate(document.issuedAt)}</div>`;
+      ? `<div><span class="label">Сформирован</span>${fullDate(document.builtAt, document.timeZone)}</div>`
+      : `<div><span class="label">Выдан</span>${fullDate(document.issuedAt, document.timeZone)}</div>`;
 
   return `<!doctype html>
 <html lang="ru">
@@ -290,9 +288,9 @@ export function reportCsv(document: ReportDocument): string {
       lines.push([
         task.title,
         task.status === null ? '' : TASK_STATUS_RU[task.status],
-        fullDate(work.startedAt),
-        formatClock(work.startedAt),
-        formatClock(work.endedAt),
+        work.day.split('-').reverse().join('.'),
+        formatClock(work.startedAt, document.timeZone),
+        formatClock(work.endedAt, document.timeZone),
         work.note,
         hoursText(work.minutes),
         decimalHours(work.minutes),
@@ -338,11 +336,11 @@ export function reportXlsx(document: ReportDocument): Buffer {
     [{ value: 'Период', style: muted }, periodText(document)],
     [
       { value: document.issuedAt === null ? 'Сформирован' : 'Выдан', style: muted },
-      fullDate(document.issuedAt ?? document.builtAt)
+      fullDate(document.issuedAt ?? document.builtAt, document.timeZone)
     ]
   ];
   if (document.revokedAt !== null) {
-    rows.push([{ value: 'Отозван', style: muted }, fullDate(document.revokedAt)]);
+    rows.push([{ value: 'Отозван', style: muted }, fullDate(document.revokedAt, document.timeZone)]);
   }
   rows.push([]);
 
@@ -355,8 +353,8 @@ export function reportXlsx(document: ReportDocument): Buffer {
         task.title,
         task.status === null ? '' : TASK_STATUS_RU[task.status],
         { value: excelDate(work.day), style: date },
-        { value: excelTime(work.startedAt), style: time },
-        { value: excelTime(work.endedAt), style: time },
+        { value: excelTime(work.startedAt, document.timeZone), style: time },
+        { value: excelTime(work.endedAt, document.timeZone), style: time },
         work.note,
         { value: excelDuration(work.minutes), style: duration },
         Math.round((work.minutes * 100) / 60) / 100,

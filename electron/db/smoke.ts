@@ -53,7 +53,7 @@ import {
 import { amountMinor } from '../../src/shared/money';
 import { WHOLE_SCOPE } from '../../src/shared/ipc-api';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
-import { addDays, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
+import { addDays, currentZone, setTimeZone, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
 import { sliceForDay } from '../../src/shared/grid';
 
 /**
@@ -324,6 +324,12 @@ async function reportChecks(projectId: string, taskId: string): Promise<Record<s
 
   // 3. Выдача замораживает работу.
   const issued = issueReport(request);
+  const firstHtml = reportHtml(issued);
+  const otherZone = currentZone() === 'Asia/Tokyo' ? 'America/New_York' : 'Asia/Tokyo';
+  setTimeZone(otherZone);
+  const frozenZone = reportHtml(getReport(issued.reportId!)) === firstHtml;
+  setTimeZone('system');
+  result.frozenZone = frozenZone;
   const frozen = db
     .select()
     .from(workSessions)
@@ -363,7 +369,7 @@ async function reportChecks(projectId: string, taskId: string): Promise<Record<s
     doubleIssueBlocked
   };
   const issueOk =
-    issued.number === 1 &&
+    frozenZone && issued.number === 1 &&
     frozen.length === works.length &&
     frozen.every((row) => row.state === 'invoiced') &&
     editBlocked &&
@@ -905,7 +911,7 @@ export async function runCatalogSmokeTest(
         clients: clientCards.length,
         projectsOfClient: card?.projectsCount ?? 0,
         minutes: card?.minutes ?? 0,
-        amountMinor: card?.amountMinor ?? 0,
+        amountMinor: card?.totals[0]?.amountMinor ?? 0,
         avatarKept: (detail?.avatar ?? '').startsWith('data:image/png'),
         linksKept: (detail?.links ?? '').split('\n').length,
         tagsKept: detail?.tags.map((tag) => tag.name) ?? [],
@@ -985,7 +991,7 @@ export async function runCatalogSmokeTest(
         card.minutes === 300 &&
         // 2 500,00 ₽ отчётного часа + 1 000,00 ₽ пересчитанного +
         // 999,00 ₽ с ручной ценой + 2 000,00 ₽ двухчасового после пересчёта.
-        card.amountMinor === 649900 &&
+        card.totals[0]?.amountMinor === 649900 &&
         (detail?.avatar ?? '').startsWith('data:image/png') &&
         detail?.links.split('\n').length === 2 &&
         detail.tags[0]?.name === 'постоянный' &&
@@ -1280,6 +1286,11 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       const pendingAfter = timer.isRecoveryPending();
       const stillOpen = timer.getActiveSession() !== null;
 
+      const edited = updateSession(closed.id, {
+        taskId: closed.taskId, projectId: closed.projectId, startedAt: closed.startedAt, endedAt,
+        isBillable: true, note: 'Уточнили описание после паузы', amount: '', tagIds: []
+      });
+      report.pausePreserved = edited.minutes === closed.minutes && edited.amountMinor === closed.amountMinor;
       report.minutes = closed.minutes;
       report.expectedMinutes = expectedMinutes;
       report.amountMinor = closed.amountMinor;
@@ -1358,7 +1369,7 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       report.editing = editable;
 
       report.ok =
-        editable.ok &&
+        report.pausePreserved === true && editable.ok &&
         crossingOk &&
         found.pausedMs >= IDLE_MS &&
         closed.minutes === expectedMinutes &&
@@ -1395,7 +1406,8 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
 export async function runRendererSmokeTest(
   reportPath: string,
   shotPath?: string,
-  shotTab?: string
+  shotTab?: string,
+  workflow = false
 ): Promise<boolean> {
   const report: Record<string, unknown> = {
     ok: false,
@@ -1532,8 +1544,9 @@ export async function runRendererSmokeTest(
         const planText = await open('План');
         const clientsText = await open('Клиенты');
         const projectsText = await open('Проекты');
+        const moneyText = await open('Деньги');
         const reportsText = await open('Отчёты');
-        const settingsText = await open('Настройки');
+
         // Предпросмотр отчёта — фрейм с документом: он должен получить HTML
         // и занять место на экране, а не схлопнуться в полоску.
         const frame = document.querySelector('iframe[title="Предпросмотр отчёта"]');
@@ -1554,10 +1567,12 @@ export async function runRendererSmokeTest(
         // text-transform: uppercase, поэтому сравниваем без учёта регистра.
         const has = (value, needle) =>
           value !== null && value.toLowerCase().includes(needle.toLowerCase());
+        const settingsText = await open('Настройки');
         const pages = [
+          has(moneyText, '+ расход') ? 'деньги' : '',
           has(clientsText, 'Заработок по клиентам') ? 'клиенты' : '',
           has(projectsText, 'заработано') ? 'проекты' : '',
-          has(tasksText, 'Список') ? 'задачи' : '',
+          has(tasksText, 'Список') && has(tasksText, 'Новая задача') ? 'задачи' : '',
           has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : '',
           has(settingsText, 'Оформление') && has(settingsText, 'Резервная копия') ? 'настройки' : ''
         ].filter((value) => value !== '');
@@ -1566,7 +1581,7 @@ export async function runRendererSmokeTest(
           opened: true,
           preview,
           columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
-            tasksText.includes(c)
+            has(tasksText, c)
           ),
           filters: ['все проекты', 'все теги', 'только оплачиваемые'].filter((f) =>
             tasksText.includes(f)
@@ -1590,6 +1605,114 @@ export async function runRendererSmokeTest(
     };
 
     report.board = boardProbe;
+
+    // Запись только в специально выделенную новую БД (см. main.ts).
+    // Проверяем цепочку, которую чтение заголовков и прямые вызовы IPC пропускали.
+    if (workflow) {
+      report.workflow = await window.webContents.executeJavaScript(
+        `(async () => {
+          const sleep = () => new Promise(resolve => setTimeout(resolve, 50));
+          const wait = async (probe, label) => {
+            for(let attempt = 0; attempt < 90; attempt++) {
+              const value = probe();
+              if (value) return value;
+              await sleep();
+            }
+            const error = document.querySelector('[role=alert]')?.innerText || '';
+            throw new Error('Проверка интерфейса: ' + label + ' ' + error);
+          };
+          const modal = () => [...document.querySelectorAll('dialog[open]')].at(-1);
+          const click = async (label, area = document) => {
+            const button = await wait(() => [...area.querySelectorAll('button')].find(
+              item => item.textContent.trim() === label && !item.disabled
+            ), label);
+            button.click();
+            await sleep();
+          };
+          const enter = (field, value) => {
+            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set;
+            setter.call(field, value);
+            field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', {bubbles:true}));
+          };
+          const enterTitle = async (title) => {
+            const field = await wait(() => modal()?.querySelector('input[required]'), title);
+            enter(field, title);
+            await sleep();
+          };
+          const save = async () => {
+            const form = modal();
+            await click('Сохранить', form);
+            await wait(() => !form.isConnected, 'сохранение ' + form.querySelector('h2')?.textContent);
+          };
+          const nav = document.querySelector('.sidebar');
+          await click('Задачи', nav);
+          await click('Список');
+          await click('Новая задача');
+          await enterTitle('Согласовать структуру сайта');
+          await click('+ Создать проект', modal());
+          await enterTitle('Новый сайт');
+          await click('+ Создать клиента', modal());
+          await enterTitle('Студия «Север»');
+          await save();
+          await wait(() => modal()?.querySelector('select')?.value, 'новый клиент выбран');
+          await save();
+          await wait(() => modal()?.querySelector('select')?.value, 'новый проект выбран');
+          enter(modal().querySelector('[aria-label="Новый тег"]'), 'Дизайн');
+          await click('Добавить тег', modal());
+          await save();
+          await wait(() => document.querySelector('.task-row')?.innerText.includes('Согласовать структуру сайта'), 'задача в списке');
+          await click('Доска');
+          const add = async (status, title) => {
+            const button = await wait(() => document.querySelector('[data-status="' + status + '"] header button'), status);
+            button.click();
+            await enterTitle(title);
+            await wait(() => !modal()?.querySelector('select[required]') || modal().querySelector('select[required]').value, 'выбор проекта');
+            await save();
+            await wait(() => document.querySelector('[data-status="' + status + '"]')?.innerText.includes(title), title);
+          };
+          await add('doing', 'Подготовить макет главной');
+          await click('Проекты', nav);
+          const project = await wait(() => [...document.querySelectorAll('main button')].find(b => b.innerText.includes('Новый сайт')), 'карточка проекта');
+          project.click();
+          const projectNav = await wait(() => document.querySelector('main nav'), 'меню проекта');
+          await click('Доска', projectNav);
+          await add('review', 'Проверить мобильную версию');
+          await click('Задачи', nav);
+          const filter = await wait(() => document.querySelector('[aria-label="Фильтр по проекту"]'), 'общая доска');
+          if (filter.value !== '') throw new Error('Проект изменил общий фильтр');
+          await add('done', 'Собрать материалы');
+          const rows = await window.solostudio.board.list({projectId:null,tagId:null,billableOnly:false});
+          if (rows.length !== 4 || new Set(rows.map(r => r.status)).size !== 4 ||
+              !rows.some(r => r.tags.some(t => t.name === 'Дизайн'))) throw new Error('Потеряны статусы, задачи или теги');
+          await click('Настройки',nav);
+          enter(await wait(() => document.querySelector('select[aria-label="Рабочий часовой пояс"]'), 'настройки'), 'Europe/Berlin');
+          enter(document.querySelector('input[aria-label="Лимит задач в работе"]'), '1');
+          await click('Сохранить', document.querySelector('main form'));
+          await wait(() => document.querySelector('.zone-link')?.innerText === 'Europe/Berlin', 'смена пояса');
+          await click('Задачи',nav);
+          await add('doing', 'Описать состояния формы');
+          await wait(() => document.querySelector('[role=status]')?.innerText.includes('Лимит превышен'), 'мягкий лимит задач');
+          await click('Отчёты', nav);
+          await wait(() => document.querySelector('iframe')?.getAttribute('srcdoc')?.includes('нет работы'), 'отчёт без работы');
+          await click('Время', nav);
+          await click('Внести время вручную');
+          const target = await wait(() => [...modal().querySelectorAll('option')].find(o => o.textContent === 'Подготовить макет главной'), 'задача в таймере');
+          enter(modal().querySelector('select'), target.value);
+          enter(modal().querySelector('[placeholder="1:30"]'), '1:30');
+          const textFields = modal().querySelectorAll('input:not([type]):not([placeholder]):not([aria-label])');
+          enter(textFields[0], 'Первый вариант макета');
+          enter(textFields[1], '4500');
+          await sleep();
+          await save();
+          await click('Отчёты', nav);
+          await wait(() => document.querySelector('iframe')?.getAttribute('srcdoc')?.includes('Первый вариант макета'), 'отчёт с работой');
+          const sessions = await window.solostudio.sessions.list(0, Date.now()+86400000);
+          if (sessions.length !== 1 || sessions[0].minutes !== 90 || sessions[0].amountMinor !== 450000) throw new Error('Время или сумма не сохранились');
+          return { manualTime:true, report:true, list:true, nestedCreation:true, tags:true, allColumns:true, projectScope:true, timeZone:true, wip:true };
+        })()`
+      );
+    }
+
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась
     // или что блоки легли мимо делений. Делается по требованию, ключом
@@ -1636,7 +1759,7 @@ export async function runRendererSmokeTest(
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
       boardProbe.plan.length === 4 &&
-      boardProbe.pages.length === 5 &&
+      boardProbe.pages.length === 6 &&
       // На пустой базе вместо документа — объяснение, с чего начать.
       (boardProbe.preview?.found === true
         ? boardProbe.preview.html > 0 && boardProbe.preview.height > 200

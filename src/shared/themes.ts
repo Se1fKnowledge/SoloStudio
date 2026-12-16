@@ -50,34 +50,34 @@ export const THEME_TOKEN_RU: Record<ThemeToken, string> = {
 
 /** Значения встроенных тем. Совпадают с styles/theme.css. */
 export const LIGHT_TOKENS: Required<ThemeTokens> = {
-  bg: '#f4f6f9',
+  bg: '#f6f7fb',
   surface: '#ffffff',
-  'surface-2': '#eff1f6',
-  line: '#e2e6ee',
-  ink: '#0d1017',
-  'ink-2': '#59616f',
-  'ink-3': '#8b93a5',
-  accent: '#4c5ce8',
+  'surface-2': '#f0f2f8',
+  line: '#dde1eb',
+  ink: '#1b2034',
+  'ink-2': '#515b73',
+  'ink-3': '#677189',
+  accent: '#5344d6',
   'accent-ink': '#ffffff',
-  ok: '#0d8f5b',
-  warn: '#a86a0c',
+  ok: '#087752',
+  warn: '#98580b',
   danger: '#cb3245',
   radius: '12px'
 };
 
 export const DARK_TOKENS: Required<ThemeTokens> = {
-  bg: '#0a0c11',
-  surface: '#14171f',
-  'surface-2': '#1b1f29',
-  line: '#242a36',
-  ink: '#e9ecf3',
-  'ink-2': '#99a2b5',
-  'ink-3': '#6d7688',
-  accent: '#8b96ff',
-  'accent-ink': '#0b0d15',
-  ok: '#3fc98a',
-  warn: '#e0a53f',
-  danger: '#f2707f',
+  bg: '#101219',
+  surface: '#1b1e29',
+  'surface-2': '#242938',
+  line: '#303749',
+  ink: '#f0f2f9',
+  'ink-2': '#bdc4d6',
+  'ink-3': '#959fb8',
+  accent: '#ab9dff',
+  'accent-ink': '#1c153e',
+  ok: '#53d2aa',
+  warn: '#efb563',
+  danger: '#ff8798',
   radius: '12px'
 };
 
@@ -171,7 +171,7 @@ export function parseThemeFile(raw: string): {
       const token = key as ThemeToken;
       if (typeof value !== 'string' || !isValidTokenValue(token, value.trim())) {
         warnings.push(
-          `${key}: ${token === 'radius' ? 'ожидается размер вроде "12px"' : 'ожидается цвет вроде "#4c5ce8"'}`
+          `${key}: ${token === 'radius' ? 'ожидается размер вроде "12px"' : 'ожидается цвет вроде "#5344d6"'}`
         );
         continue;
       }

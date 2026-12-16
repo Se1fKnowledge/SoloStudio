@@ -3,7 +3,7 @@ import { openDatabase } from '../db';
 import { projectRates, projects, workSessions } from '../db/schema';
 import { newId } from './ids';
 import { amountMinor, parseMinor } from '../../src/shared/money';
-import { startOfDay } from '../../src/shared/dates';
+import { endOfDay, startOfDay } from '../../src/shared/dates';
 import type {
   ProjectRateRow,
   RateChangeInput,
@@ -48,7 +48,7 @@ function bounds(input: RateChangeInput): { from: number; to: number } {
   if (input.to < input.from) throw new Error('Конец периода раньше начала');
   // Конец периода включительный: «пересчитать за сентябрь» должно захватить
   // и работу тридцатого числа.
-  return { from: startOfDay(input.from), to: startOfDay(input.to) + 24 * 60 * 60 * 1000 - 1 };
+  return { from: startOfDay(input.from), to: endOfDay(input.to) };
 }
 
 interface Affected {

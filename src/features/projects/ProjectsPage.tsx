@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
-import { formatMinor } from '@shared/money';
+import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { dayKey, humanDay } from '@shared/dates';
 import { Donut, Bars } from '@shared/ui/Charts';
-import { plainButton, smallButton } from '@shared/ui/Field';
+import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   BILLING_MODE_RU,
   PERIODS,
@@ -63,7 +63,7 @@ export function ProjectsPage(): ReactElement {
     );
   }
 
-  const totalAmount = cards.reduce((sum, card) => sum + card.amountMinor, 0);
+  const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
   const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
 
   return (
@@ -72,12 +72,11 @@ export function ProjectsPage(): ReactElement {
 
       <div className="flex flex-wrap items-center gap-3">
         <PeriodPicker period={period} onChange={setPeriod} />
-        <button className={plainButton} onClick={() => setForm(true)}>
-          + проект
+        <button className={primaryButton} onClick={() => setForm(true)}>
+          + Новый проект
         </button>
         <span className="ml-auto text-sm text-ink-2">
-          {cards.length} проектов · {formatMinutes(totalMinutes)} ·{' '}
-          {formatMinor(totalAmount, cards[0]?.currency ?? 'RUB')}
+          Проектов: {cards.length} · {formatMinutes(totalMinutes)} · {totalAmount}
         </span>
       </div>
 
@@ -85,7 +84,7 @@ export function ProjectsPage(): ReactElement {
         <header className="grid grid-cols-[2.2fr_1.4fr_0.8fr_1fr_1fr_1.4fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
           <span>проект</span>
           <span>клиент</span>
-          <span>оплата</span>
+          <span>тариф</span>
           <span className="text-right">времени</span>
           <span className="text-right">заработано</span>
           <span className="text-right">работы шли</span>
@@ -111,17 +110,15 @@ export function ProjectsPage(): ReactElement {
                 )}
               </span>
               <span className="block text-[11px] text-ink-3">
-                {card.tasksCount} задач · {BILLING_MODE_RU[card.billingMode]}
+                Задач: {card.tasksCount} · {BILLING_MODE_RU[card.billingMode]}
               </span>
             </span>
             <span className="truncate text-sm text-ink-2">{card.clientName}</span>
             <span className={`text-xs ${card.isBillable ? 'text-ok' : 'text-ink-3'}`}>
-              {card.isBillable ? '₽ да' : 'нет'}
+              {card.isBillable ? card.currency : 'не задан'}
             </span>
             <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
-            <span className="text-right font-mono text-sm">
-              {formatMinor(card.amountMinor, card.currency)}
-            </span>
+            <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
             <span className="text-right text-xs text-ink-3">{spanText(card)}</span>
           </button>
         ))}
@@ -143,7 +140,8 @@ export function ProjectsPage(): ReactElement {
 
 /** «12 сентября — 3 октября» или «работ не было». */
 function spanText(card: ProjectCard): string {
-  const from = card.firstAt ?? (card.startsOn === null ? null : Date.parse(card.startsOn));
+  if (card.firstAt === null && card.startsOn) return humanDay(card.startsOn);
+  const from = card.firstAt;
   if (from === null || Number.isNaN(from)) return 'работ не было';
   const to = card.lastAt ?? from;
   const left = humanDay(dayKey(from));
@@ -176,8 +174,11 @@ function ProjectCardView({
   const [tab, setTab] = useState<Inner>('overview');
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [slices, setSlices] = useState<EarningSlice[]>([]);
+  const [problem, setProblem] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [taskForm, setTaskForm] = useState<ProjectDetail['tasks'][number] | null>(null);
+  const [taskForm, setTaskForm] = useState<ProjectDetail['tasks'][number] | null | undefined>(
+    undefined
+  );
   const [rateForm, setRateForm] = useState(false);
   const [history, setHistory] = useState<ProjectRateRow[]>([]);
   const today = useToday();
@@ -190,14 +191,27 @@ function ProjectCardView({
     ])
       .then(([row, earnings, rates]) => {
         setDetail(row);
+        setProblem(false);
         setSlices(earnings);
         setHistory(rates);
       })
-      .catch(() => setDetail(null));
+      .catch(() => setProblem(true));
   }
 
   useEffect(reload, [id, period]);
 
+  if (problem)
+    return (
+      <p role="alert">
+        Не удалось загрузить проект.{' '}
+        <button className={plainButton} onClick={reload}>
+          Повторить
+        </button>{' '}
+        <button className={plainButton} onClick={onBack}>
+          К списку
+        </button>
+      </p>
+    );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю проект…</p>;
 
   return (
@@ -213,7 +227,10 @@ function ProjectCardView({
           {INNER_TABS.map((item) => (
             <button
               key={item.id}
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setTab(item.id);
+                reload();
+              }}
               className={`rounded px-3 py-1 text-xs ${
                 tab === item.id
                   ? 'bg-accent/15 font-medium text-accent'
@@ -278,7 +295,7 @@ function ProjectCardView({
                 </dd>
                 <dt className="text-ink-3">За {PERIOD_RU[period]}</dt>
                 <dd className="font-mono">
-                  {formatMinutes(detail.minutes)} · {formatMinor(detail.amountMinor, detail.currency)}
+                  {formatMinutes(detail.minutes)} · {formatTotals(detail.totals)}
                 </dd>
               </dl>
             </div>
@@ -305,16 +322,24 @@ function ProjectCardView({
             <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
               Заработок по задачам
             </h2>
-            <Donut
-              slices={slices.map((slice) => ({
-                id: slice.id,
-                label: slice.label,
-                value: slice.amountMinor,
-                hint: formatMinor(slice.amountMinor, slice.currency)
-              }))}
-              total={formatMinor(detail.amountMinor, detail.currency)}
-              caption={PERIOD_RU[period]}
-            />
+            {detail.totals.length === 0 && (
+              <p className="text-sm text-ink-3">За этот период нет заработка.</p>
+            )}
+            {detail.totals.map((total) => (
+              <Donut
+                key={total.currency}
+                slices={slices
+                  .filter((s) => s.currency === total.currency)
+                  .map((s) => ({
+                    id: s.id,
+                    label: s.label,
+                    value: s.amountMinor,
+                    hint: formatMinor(s.amountMinor, s.currency)
+                  }))}
+                total={formatMinor(total.amountMinor, total.currency)}
+                caption={PERIOD_RU[period]}
+              />
+            ))}
           </section>
 
           <section className="rounded-app border border-line bg-surface p-4">
@@ -322,12 +347,14 @@ function ProjectCardView({
               Время по задачам
             </h2>
             <Bars
-              slices={slices.map((slice) => ({
-                id: slice.id,
-                label: slice.label,
-                value: slice.minutes,
-                hint: formatMinutes(slice.minutes)
-              }))}
+              slices={detail.tasks
+                .filter((t) => t.minutes > 0)
+                .map((slice) => ({
+                  id: slice.id,
+                  label: slice.title,
+                  value: slice.minutes,
+                  hint: formatMinutes(slice.minutes)
+                }))}
             />
           </section>
 
@@ -342,7 +369,7 @@ function ProjectCardView({
               </p>
             ) : (
               <BudgetBar
-                spent={detail.amountMinor}
+                spent={detail.totals.find((t) => t.currency === detail.currency)?.amountMinor ?? 0}
                 budget={detail.budgetMinor}
                 currency={detail.currency}
               />
@@ -373,12 +400,12 @@ function ProjectCardView({
         />
       )}
 
-      {taskForm !== null && (
+      {taskForm !== undefined && (
         <TaskForm
           projectId={detail.id}
           initial={taskForm}
           onClose={() => {
-            setTaskForm(null);
+            setTaskForm(undefined);
             reload();
           }}
         />
@@ -424,10 +451,16 @@ function TaskTable({
   onOpen
 }: {
   detail: ProjectDetail;
-  onOpen: (task: ProjectDetail['tasks'][number]) => void;
+  onOpen: (task: ProjectDetail['tasks'][number] | null) => void;
 }): ReactElement {
   return (
     <section className="rounded-app border border-line bg-surface">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <h2 className="text-sm font-semibold">Задачи проекта · {detail.tasks.length}</h2>
+        <button className="task-primary" onClick={() => onOpen(null)}>
+          Новая задача
+        </button>
+      </div>
       <header className="grid grid-cols-[2.5fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
         <span>задача</span>
         <span>статус</span>
@@ -460,9 +493,7 @@ function TaskTable({
             <span className={`text-right font-mono text-sm ${over ? 'text-warn' : ''}`}>
               {task.minutes === 0 ? '—' : formatMinutes(task.minutes)}
             </span>
-            <span className="text-right font-mono text-sm">
-              {formatMinor(task.amountMinor, detail.currency)}
-            </span>
+            <span className="text-right font-mono text-sm">{formatTotals(task.totals)}</span>
           </button>
         );
       })}
@@ -515,7 +546,9 @@ function PeriodPicker({
           key={value}
           onClick={() => onChange(value)}
           className={`rounded px-2.5 py-1 text-xs ${
-            period === value ? 'bg-accent/15 font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
+            period === value
+              ? 'bg-accent/15 font-medium text-accent'
+              : 'text-ink-2 hover:bg-surface-2'
           }`}
         >
           {PERIOD_RU[value]}

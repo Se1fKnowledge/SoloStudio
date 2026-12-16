@@ -1,4 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
+import { Icon } from '@shared/ui/Icon';
+import { currentZone, humanDay, weekdayShort } from '@shared/dates';
+import { elapsedMs, formatElapsed } from '@shared/timer-math';
+import { useNow, useToday } from '@/clock';
+import { useTimer } from './store/timer';
+import { RecoveryDialog } from './features/timer/RecoveryDialog';
 import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
 import { applyTheme } from '@shared/themes';
@@ -18,15 +24,7 @@ import { SettingsPanel } from './features/settings/SettingsPanel';
  * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
  * клиенты и проекты со своими сводками, деньги, отчёты клиенту, настройки.
  */
-type Tab =
-  | 'timer'
-  | 'tasks'
-  | 'plan'
-  | 'clients'
-  | 'projects'
-  | 'finance'
-  | 'reports'
-  | 'settings';
+type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'finance' | 'reports' | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
@@ -42,10 +40,14 @@ const TABS: { id: Tab; label: string }[] = [
 export function App(): ReactElement {
   const bridgeMissing = !hasBridge();
   const [tab, setTab] = useState<Tab>('timer');
+  const bootstrap = useTimer((store) => store.bootstrap);
+  const zone = useTimer((store) => store.settings?.timeZone);
+  const today = useToday();
   const [info, setInfo] = useState<AppInfo | null>(null);
 
   useEffect(() => {
     if (bridgeMissing) return;
+    void bootstrap();
     // Выбранная тема (БП7). До ответа окно показывает системную — её задают
     // значения по умолчанию в theme.css, так что пустого кадра не бывает.
     api()
@@ -60,7 +62,7 @@ export function App(): ReactElement {
       .catch(() => {
         // Сведения о среде справочные: без них приложение работает.
       });
-  }, [bridgeMissing]);
+  }, [bridgeMissing, bootstrap]);
 
   if (bridgeMissing) {
     return (
@@ -79,37 +81,81 @@ export function App(): ReactElement {
   }
 
   return (
-    <div className="flex h-full flex-col gap-4 p-6">
-      <header className="flex flex-wrap items-center gap-4">
-        <h1 className="text-xl font-semibold tracking-tight">SoloStudio</h1>
-
-        <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
+    <div className="workspace">
+      <aside className="sidebar">
+        <div className="brand">
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="10" fill="var(--ss-accent)" />
+            <path
+              d="M22 9H13a4 4 0 0 0 0 8h6a3 3 0 0 1 0 6H10"
+              stroke="var(--ss-accent-ink)"
+              strokeWidth="3.3"
+              strokeLinecap="round"
+            />
+            <circle cx="22" cy="13" r="1.5" fill="var(--ss-accent-ink)" />
+          </svg>
+          <span>SoloStudio</span>
+        </div>
+        <nav aria-label="Разделы">
           {TABS.map((item) => (
             <button
               key={item.id}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={tab === item.id ? 'page' : undefined}
               onClick={() => setTab(item.id)}
-              className={`rounded px-3 py-1.5 text-sm ${
-                tab === item.id ? 'bg-accent/15 font-medium text-accent' : 'text-ink-2 hover:bg-surface-2'
-              }`}
             >
-              {item.label}
+              <Icon name={item.id} size={19} />
+              <span>{item.label}</span>
             </button>
           ))}
         </nav>
-
-        <span className="ml-auto text-xs text-ink-3">
-          {info === null ? '' : `версия ${info.appVersion}`}
-        </span>
-      </header>
-
-      {tab === 'timer' && <TimerPage />}
-      {tab === 'tasks' && <TasksPage />}
-      {tab === 'plan' && <PlanPage />}
-      {tab === 'clients' && <ClientsPage />}
-      {tab === 'projects' && <ProjectsPage />}
-      {tab === 'finance' && <FinancePage />}
-      {tab === 'reports' && <ReportsPage />}
-      {tab === 'settings' && <SettingsPanel />}
+        {info && <span className="version">SoloStudio · {info.appVersion}</span>}
+      </aside>
+      <main className="workspace-main">
+        <header className="page-title">
+          <h1>{TABS.find((item) => item.id === tab)?.label}</h1>
+          {tab !== 'timer' && <ActiveClock onOpen={() => setTab('timer')} />}
+          <div className="today">
+            <Icon name="calendar" />
+            {weekdayShort(today)}, {humanDay(today)}
+          </div>
+          <button
+            className="zone-link"
+            title="Настроить часовой пояс"
+            onClick={() => setTab('settings')}
+          >
+            <Icon name="globe" />
+            {zone === 'system' || !zone ? currentZone() : zone}
+          </button>
+        </header>
+        {tab === 'timer' && <TimerPage />}
+        {tab === 'tasks' && <TasksPage />}
+        {tab === 'plan' && <PlanPage />}
+        {tab === 'clients' && <ClientsPage />}
+        {tab === 'projects' && <ProjectsPage />}
+        {tab === 'finance' && <FinancePage />}
+        {tab === 'reports' && <ReportsPage />}
+        {tab === 'settings' && <SettingsPanel />}
+        <RecoveryDialog />
+      </main>
     </div>
+  );
+}
+
+function ActiveClock({ onOpen }: { onOpen: () => void }): ReactElement | null {
+  const active = useTimer((s) => s.timer?.active);
+  const now = useNow();
+  if (!active) return null;
+  return (
+    <button
+      className="active-clock"
+      onClick={onOpen}
+      title={active.taskTitle ?? active.projectName ?? 'Перейти к таймеру'}
+    >
+      <Icon name="timer" />
+      {active.pausedAt !== null ? 'Пауза · ' : ''}
+      {formatElapsed(elapsedMs(active, active.pausedAt ?? now))}
+    </button>
   );
 }

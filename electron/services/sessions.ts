@@ -25,7 +25,11 @@ function getRow(id: string): SessionRow {
 }
 
 /** Отрезок, пересекающийся с заданными границами, кроме самого себя. */
-function findOverlap(startedAt: number, endedAt: number, ignoreId: string | null): SessionRow | null {
+function findOverlap(
+  startedAt: number,
+  endedAt: number,
+  ignoreId: string | null
+): SessionRow | null {
   const db = openDatabase();
   const rows = db.select().from(workSessions).all() as SessionRow[];
   const now = Date.now();
@@ -104,10 +108,11 @@ export function listOpenSessions(): SessionView[] {
 /** Общая часть ручного ввода и правки: пересчёт минут и стоимости. */
 function computeAmounts(
   input: SessionInput,
-  rate: { rateMinorPerHour: number | null; source: string; currency: string }
+  rate: { rateMinorPerHour: number | null; source: string; currency: string },
+  pausedMs = 0
 ): { minutes: number; amount: number; overridden: number } {
   const worked = elapsedMs(
-    { startedAt: input.startedAt, endedAt: input.endedAt, pausedAt: null, pausedMs: 0 },
+    { startedAt: input.startedAt, endedAt: input.endedAt, pausedAt: null, pausedMs },
     input.endedAt
   );
   const minutes = minutesFromMs(worked);
@@ -247,31 +252,31 @@ export function updateSession(id: string, input: SessionInput): SessionRow {
       }
     : resolveRate(input.taskId, input.projectId);
 
-  const computed = computeAmounts(input, rate);
+  // Правка заметки или перенос в сетке не превращают паузы в оплачиваемое время.
+  const computed = computeAmounts(input, rate, existing.pausedMs);
 
   db.transaction((tx) => {
     replaceSessionTags(tx, id, input.tagIds);
+    tx.update(workSessions)
+      .set({
+        taskId: input.taskId,
+        projectId,
+        startedAt: input.startedAt,
+        endedAt: input.endedAt,
+        minutes: computed.minutes,
+        isBillable: input.isBillable ? 1 : 0,
+        note: input.note.trim(),
+        rateMinorPerHour: rate.rateMinorPerHour,
+        rateSource: rate.source,
+        amountMinor: computed.amount,
+        isAmountOverridden: computed.overridden,
+        currency: rate.currency,
+        // Правка задним числом не должна быть бесследной.
+        isEdited: 1
+      })
+      .where(eq(workSessions.id, id))
+      .run();
   });
-
-  db.update(workSessions)
-    .set({
-      taskId: input.taskId,
-      projectId,
-      startedAt: input.startedAt,
-      endedAt: input.endedAt,
-      minutes: computed.minutes,
-      isBillable: input.isBillable ? 1 : 0,
-      note: input.note.trim(),
-      rateMinorPerHour: rate.rateMinorPerHour,
-      rateSource: rate.source,
-      amountMinor: computed.amount,
-      isAmountOverridden: computed.overridden,
-      currency: rate.currency,
-      // Правка задним числом не должна быть бесследной.
-      isEdited: 1
-    })
-    .where(eq(workSessions.id, id))
-    .run();
 
   return getRow(id);
 }

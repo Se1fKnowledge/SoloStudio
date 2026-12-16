@@ -12,7 +12,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 logs="${TMPDIR:-/tmp}"
 
-for step in lint typecheck pack:dir smoke:db; do
+for step in lint test:dates typecheck pack:dir smoke:db; do
   echo "=================== npm run $step"
   log="$logs/solostudio-verify-${step//:/-}.log"
   npm run "$step" > "$log" 2>&1

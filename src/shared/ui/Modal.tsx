@@ -1,34 +1,47 @@
-import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactElement, type ReactNode } from 'react';
 
-/** Простое модальное окно: затемнение, карточка, закрытие по Esc и по фону. */
+/** Нативный диалог запирает фокус и обрабатывает Escape только на верхнем уровне. */
 export function Modal({
   title,
   onClose,
   children
 }: {
   title: string;
-  onClose: () => void;
+  onClose?: () => void;
   children: ReactNode;
 }): ReactElement {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
   useEffect(() => {
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape') onClose();
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    dialog
+      .querySelector<HTMLElement>('input:not([type="hidden"]):not([type="file"]),textarea')
+      ?.focus();
+    return () => dialog.close();
+  }, []);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    <dialog
+      ref={ref}
+      aria-labelledby={id}
+      className="studio-modal m-auto w-full max-w-lg rounded-app border border-line bg-surface text-ink shadow-xl"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose?.();
       }}
     >
-      <div className="max-h-[88vh] w-full max-w-lg overflow-auto rounded-app border border-line bg-surface p-5 shadow-xl">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">{title}</h2>
-        {children}
+      <div className="modal-head">
+        <h2 id={id} className="text-lg font-semibold tracking-tight">
+          {title}
+        </h2>
+        {onClose && (
+          <button type="button" aria-label="Закрыть" onClick={onClose}>
+            ×
+          </button>
+        )}
       </div>
-    </div>
+      <div className="modal-body">{children}</div>
+    </dialog>
   );
 }

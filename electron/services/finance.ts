@@ -14,7 +14,7 @@ import { openDatabase } from '../db';
 import { clients, expenses, payments, projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
 import { parseMinor } from '../../src/shared/money';
-import { addDays, dayKey, startOfDay, startOfWeek } from '../../src/shared/dates';
+import { addDays, dayKey, endOfDay, formatClock, startOfDay, startOfWeek } from '../../src/shared/dates';
 import type {
   ExpenseInput,
   ExpenseRow,
@@ -55,7 +55,6 @@ import type {
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function bounds(range: FinanceRange): { from: number; to: number } {
   if (!DATE.test(range.from) || !DATE.test(range.to)) {
@@ -63,7 +62,7 @@ function bounds(range: FinanceRange): { from: number; to: number } {
   }
   if (range.to < range.from) throw new Error('Конец периода раньше начала');
   // Конец включительный: период «по тридцатое» должен захватить весь день.
-  return { from: startOfDay(range.from), to: startOfDay(range.to) + DAY_MS - 1 };
+  return { from: startOfDay(range.from), to: endOfDay(range.to) };
 }
 
 // ─────────────────────────────────────────────── область
@@ -231,7 +230,7 @@ const pad = (value: number): string => String(value).padStart(2, '0');
 /** Начало столбца, в который попадает момент. */
 function columnKey(ms: number, step: IncomeStep): string {
   const day = dayKey(ms);
-  if (step === 'hour') return `${day}T${pad(new Date(ms).getHours())}`;
+  if (step === 'hour') return `${day}T${formatClock(ms).slice(0, 2)}`;
   if (step === 'week') return startOfWeek(day);
   if (step === 'month') return day.slice(0, 7);
   return day;

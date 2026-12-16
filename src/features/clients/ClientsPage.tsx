@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
-import { formatMinor } from '@shared/money';
+import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, dayKey } from '@shared/dates';
 import { Avatar } from '@shared/ui/Avatar';
 import { Donut, Bars } from '@shared/ui/Charts';
-import { plainButton, smallButton } from '@shared/ui/Field';
+import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   PERIODS,
   PERIOD_RU,
@@ -15,7 +15,7 @@ import {
   type EarningSlice,
   type Period
 } from '@shared/ipc-api';
-import { ClientForm } from '../catalog/forms';
+import { ClientForm, ProjectForm } from '../catalog/forms';
 import { TagDots } from '../tags/TagPicker';
 import { FinancePage } from '../finance/FinancePage';
 
@@ -66,9 +66,9 @@ export function ClientsPage(): ReactElement {
     );
   }
 
-  const totalAmount = cards.reduce((sum, card) => sum + card.amountMinor, 0);
+  const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
   const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
-  const currency = cards[0]?.currency ?? 'RUB';
+  const currencies = [...new Set(slices.map((s) => s.currency))];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -76,12 +76,11 @@ export function ClientsPage(): ReactElement {
 
       <div className="flex flex-wrap items-center gap-3">
         <PeriodPicker period={period} onChange={setPeriod} />
-        <button className={plainButton} onClick={() => setForm({ card: null })}>
-          + клиент
+        <button className={primaryButton} onClick={() => setForm({ card: null })}>
+          + Новый клиент
         </button>
         <span className="ml-auto text-sm text-ink-2">
-          {cards.length} клиентов · {formatMinutes(totalMinutes)} ·{' '}
-          {formatMinor(totalAmount, currency)}
+          Клиентов: {cards.length} · {formatMinutes(totalMinutes)} · {totalAmount}
         </span>
       </div>
 
@@ -90,16 +89,25 @@ export function ClientsPage(): ReactElement {
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
             Заработок по клиентам
           </h2>
-          <Donut
-            slices={slices.map((slice) => ({
-              id: slice.id,
-              label: slice.label,
-              value: slice.amountMinor,
-              hint: formatMinor(slice.amountMinor, slice.currency)
-            }))}
-            total={formatMinor(totalAmount, currency)}
-            caption={PERIOD_RU[period]}
-          />
+          {currencies.length === 0 && (
+            <p className="my-6 text-sm text-ink-3">За этот период нет заработка.</p>
+          )}
+          {currencies.map((code) => {
+            const rows = slices.filter((s) => s.currency === code);
+            return (
+              <Donut
+                key={code}
+                slices={rows.map((row) => ({
+                  id: row.id,
+                  label: row.label,
+                  value: row.amountMinor,
+                  hint: formatMinor(row.amountMinor, code)
+                }))}
+                total={formatTotals(rows)}
+                caption={PERIOD_RU[period]}
+              />
+            );
+          })}
         </section>
 
         <section className="rounded-app border border-line bg-surface p-4">
@@ -107,12 +115,14 @@ export function ClientsPage(): ReactElement {
             Время по клиентам
           </h2>
           <Bars
-            slices={slices.map((slice) => ({
-              id: slice.id,
-              label: slice.label,
-              value: slice.minutes,
-              hint: formatMinutes(slice.minutes)
-            }))}
+            slices={cards
+              .filter((card) => card.minutes > 0)
+              .map((card) => ({
+                id: card.id,
+                label: card.name,
+                value: card.minutes,
+                hint: formatMinutes(card.minutes)
+              }))}
           />
         </section>
       </div>
@@ -157,9 +167,7 @@ export function ClientsPage(): ReactElement {
               )}
             </span>
             <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
-            <span className="text-right font-mono text-sm">
-              {formatMinor(card.amountMinor, card.currency)}
-            </span>
+            <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
             <span className="text-right text-xs text-ink-3">
               {card.lastActivityAt === null ? '—' : humanDay(dayKey(card.lastActivityAt))}
             </span>
@@ -210,6 +218,8 @@ function ClientCardView({
 }): ReactElement {
   const [detail, setDetail] = useState<ClientDetail | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
+  const [newProject, setNewProject] = useState(false);
+  const [problem, setProblem] = useState(false);
   const [editing, setEditing] = useState(false);
   /** Карточка клиента или его деньги — тот же экран, что «Деньги», по клиенту. */
   const [view, setView] = useState<'card' | 'money'>('card');
@@ -218,22 +228,34 @@ function ClientCardView({
     void Promise.all([api().overview.client(id, period), api().overview.activity(period, id)])
       .then(([row, days]) => {
         setDetail(row);
+        setProblem(false);
         setActivity(days);
       })
-      .catch(() => setDetail(null));
+      .catch(() => setProblem(true));
   }
 
   useEffect(reload, [id, period]);
 
+  if (problem)
+    return (
+      <p role="alert">
+        Не удалось загрузить клиента.{' '}
+        <button className={plainButton} onClick={reload}>
+          Повторить
+        </button>{' '}
+        <button className={plainButton} onClick={onBack}>
+          К списку
+        </button>
+      </p>
+    );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю карточку…</p>;
 
   const links = detail.links
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');
-  const totalAmount = detail.projects.reduce((sum, project) => sum + project.amountMinor, 0);
+  const totalAmount = formatTotals(detail.projects.flatMap((project) => project.totals));
   const totalMinutes = detail.projects.reduce((sum, project) => sum + project.minutes, 0);
-  const currency = detail.projects[0]?.currency ?? 'RUB';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -309,7 +331,7 @@ function ClientCardView({
             </div>
 
             <div className="text-right">
-              <div className="font-mono text-lg">{formatMinor(totalAmount, currency)}</div>
+              <div className="font-mono text-lg">{totalAmount}</div>
               <div className="text-xs text-ink-3">
                 {formatMinutes(totalMinutes)} за {PERIOD_RU[period]}
               </div>
@@ -317,8 +339,11 @@ function ClientCardView({
           </section>
 
           <section className="rounded-app border border-line bg-surface">
-            <header className="border-b border-line px-4 py-2 text-xs text-ink-3">
-              проекты клиента
+            <header className="flex items-center justify-between border-b border-line px-4 py-2 font-semibold">
+              Проекты клиента
+              <button className={primaryButton} onClick={() => setNewProject(true)}>
+                + Новый проект
+              </button>
             </header>
             {detail.projects.length === 0 && (
               <p className="px-4 py-6 text-center text-sm text-ink-3">Проектов пока нет.</p>
@@ -338,7 +363,7 @@ function ClientCardView({
                   {formatMinutes(project.minutes)}
                 </span>
                 <span className="w-28 text-right font-mono text-sm">
-                  {formatMinor(project.amountMinor, project.currency)}
+                  {formatTotals(project.totals)}
                 </span>
               </div>
             ))}
@@ -348,6 +373,16 @@ function ClientCardView({
         </>
       )}
 
+      {newProject && (
+        <ProjectForm
+          initial={null}
+          clientId={id}
+          onClose={() => {
+            setNewProject(false);
+            reload();
+          }}
+        />
+      )}
       {editing && (
         <ClientForm
           initial={{
@@ -422,7 +457,7 @@ function ActivityTable({ rows }: { rows: ActivityRow[] }): ReactElement {
           <span>{humanDay(row.day)}</span>
           <span className="text-right text-ink-2">{row.sessions}</span>
           <span className="text-right font-mono">{formatMinutes(row.minutes)}</span>
-          <span className="text-right font-mono">{formatMinor(row.amountMinor, 'RUB')}</span>
+          <span className="text-right font-mono">{formatTotals(row.totals)}</span>
         </div>
       ))}
 

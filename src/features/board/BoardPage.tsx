@@ -7,7 +7,7 @@ import {
 } from 'react';
 import { api } from '@/api';
 import { formatMinutes } from '@shared/timer-math';
-import { smallButton, plainButton, inputClass } from '@shared/ui/Field';
+import { smallButton } from '@shared/ui/Field';
 import {
   TASK_PRIORITY_RU,
   TASK_STATUSES,
@@ -18,7 +18,9 @@ import {
   type TaskStatus
 } from '@shared/ipc-api';
 import { useBoard } from '../../store/board';
-import { TagDots, TagPicker } from '../tags/TagPicker';
+import { TagDots } from '../tags/TagPicker';
+import { useTimer } from '../../store/timer';
+import { Icon } from '@shared/ui/Icon';
 import { TaskForm } from '../catalog/forms';
 
 /** Сколько точек указатель должен пройти, чтобы это считалось переносом. */
@@ -33,39 +35,71 @@ const DRAG_THRESHOLD = 4;
  * пережить перезапуск.
  */
 export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
-  const { cards, filter, busy, error, load, setFilter, move, setBillable, dismissError } =
-    useBoard();
-
+  const {
+    cards: all,
+    filter,
+    busy,
+    error,
+    load,
+    setFilter,
+    move,
+    setBillable,
+    dismissError
+  } = useBoard(lockedProjectId);
   const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
   const [tags, setTags] = useState<TagRow[]>([]);
+  const [problem, setProblem] = useState('');
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
-  const [tagsFor, setTagsFor] = useState<BoardCard | null>(null);
-  const [adding, setAdding] = useState<{ status: TaskStatus; title: string } | null>(null);
-
+  const [adding, setAdding] = useState<TaskStatus | null>(null);
+  const [query, setQuery] = useState('');
+  const [view, setView] = useState<'board' | 'list'>('board');
+  const [statusFilter, setStatusFilter] = useState<TaskStatus | ''>('');
+  const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
   const columns = useRef(new Map<TaskStatus, HTMLElement>());
+  const search = query.trim().toLocaleLowerCase();
+  const cards = all.filter(
+    (card) =>
+      (!statusFilter || card.status === statusFilter) &&
+      (!filter.tagId || card.tags.some((tag) => tag.id === filter.tagId)) &&
+      (!filter.billableOnly || card.isBillable === 1) &&
+      [
+        card.title,
+        card.projectName,
+        card.clientName,
+        card.description,
+        ...card.tags.map((t) => t.name)
+      ].some((value) => value.toLocaleLowerCase().includes(search))
+  );
+  const inProgress = all.filter((card) => card.status === 'doing').length;
+  const filtered = !!(
+    search ||
+    statusFilter ||
+    filter.tagId ||
+    filter.billableOnly ||
+    (!lockedProjectId && filter.projectId)
+  );
+
+  function loadOptions(): void {
+    void Promise.all([api().projects.listAll(), api().tags.list()])
+      .then(([rows, tagRows]) => {
+        setProjects(rows);
+        setTags(tagRows);
+        setProblem('');
+      })
+      .catch(() => setProblem('Не удалось загрузить проекты и теги.'));
+  }
 
   useEffect(() => {
-    // Внутри карточки проекта показываем только его задачи, и выбор проекта
-    // там ни к чему: он уже сделан. Фильтр ставим до загрузки, иначе первый
-    // ответ пришёл бы со всеми проектами и экран моргнул бы чужими строками.
-    void (async () => {
-      if (lockedProjectId !== undefined) await setFilter({ projectId: lockedProjectId });
-      await load();
-    })();
-    void Promise.all([api().projects.listAll(), api().tags.list()])
-      .then(([projectRows, tagRows]) => {
-        setProjects(projectRows);
-        setTags(tagRows);
-      })
-      .catch(() => {
-        setProjects([]);
-        setTags([]);
-      });
-    // Один раз при появлении экрана: дальше список обновляют сами операции.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load();
+    loadOptions();
+  }, [load]);
 
+  function clearFilters(): void {
+    setQuery('');
+    setStatusFilter('');
+    void setFilter({ projectId: lockedProjectId ?? null, tagId: null, billableOnly: false });
+  }
   /** Куда опустить карточку: колонка под указателем и место в ней. */
   function dropTarget(clientX: number, clientY: number, fallback: TaskStatus): Drop {
     let status = fallback;
@@ -123,44 +157,73 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
     const target = sameColumn && wasAt !== -1 && index > wasAt ? index - 1 : index;
 
     if (sameColumn && target === wasAt) return;
-    void move(finished.card.id, status, target);
+    // Порядок в БД задаётся внутри проекта. Скрытые карточки и соседние
+    // проекты не должны искажать индекс при перетаскивании.
+    const siblings = all.filter(
+      (card) =>
+        card.status === status &&
+        card.projectId === finished.card.projectId &&
+        card.id !== finished.card.id
+    );
+    const visible = byStatus(cards, status).filter((card) => card.id !== finished.card.id);
+    const next = visible.slice(target).find((card) => card.projectId === finished.card.projectId);
+    void move(finished.card.id, status, next ? siblings.indexOf(next) : siblings.length);
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
-      {error !== null && (
-        <div className="flex items-start gap-3 rounded-app border border-line bg-danger/10 px-4 py-3 text-sm">
-          <span className="flex-1 text-danger">{error}</span>
-          <button className={smallButton} onClick={dismissError}>
-            скрыть
-          </button>
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-3">
-        {lockedProjectId === undefined && (
+    <div
+      className="task-workspace flex min-h-0 flex-1 flex-col gap-3"
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => setDrag(null)}
+    >
+      <div className="task-tools">
+        {!lockedProjectId && (
+          <div className="view-switch">
+            <button aria-pressed={view === 'board'} onClick={() => setView('board')}>
+              <Icon name="board" />
+              Доска
+            </button>
+            <button aria-pressed={view === 'list'} onClick={() => setView('list')}>
+              <Icon name="list" />
+              Список
+            </button>
+          </div>
+        )}
+        <label className="task-search">
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="Поиск задач"
+            placeholder="Поиск задач"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <button className="task-primary" onClick={() => setAdding(statusFilter || 'todo')}>
+          <Icon name="plus" />
+          Новая задача
+        </button>
+      </div>
+      <div className="task-filters">
+        {!lockedProjectId && (
           <select
-            className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+            aria-label="Фильтр по проекту"
             value={filter.projectId ?? ''}
-            onChange={(event) =>
-              void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
-            }
+            onChange={(e) => void setFilter({ projectId: e.target.value || null })}
           >
             <option value="">все проекты</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.clientName} · {project.name}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.clientName} · {p.name}
               </option>
             ))}
           </select>
         )}
-
         <select
-          className="w-44 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+          aria-label="Фильтр по тегу"
           value={filter.tagId ?? ''}
-          onChange={(event) =>
-            void setFilter({ tagId: event.target.value === '' ? null : event.target.value })
-          }
+          onChange={(e) => void setFilter({ tagId: e.target.value || null })}
         >
           <option value="">все теги</option>
           {tags.map((tag) => (
@@ -169,137 +232,148 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
             </option>
           ))}
         </select>
-
-        <label className="flex items-center gap-2 text-sm text-ink-2">
+        <select
+          aria-label="Фильтр по статусу"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as TaskStatus | '')}
+        >
+          <option value="">все статусы</option>
+          {TASK_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {TASK_STATUS_RU[st]}
+            </option>
+          ))}
+        </select>
+        <label>
           <input
             type="checkbox"
             checked={filter.billableOnly}
-            onChange={(event) => void setFilter({ billableOnly: event.target.checked })}
-          />
+            onChange={(e) => void setFilter({ billableOnly: e.target.checked })}
+          />{' '}
           только оплачиваемые
         </label>
-
-        <span className="ml-auto text-sm text-ink-3">
-          задач на доске: {cards.length}
-          {cards.length > 0 && ` · учтено ${formatMinutes(totalLogged(cards))}`}
+        {filtered && (
+          <button className="text-accent" onClick={clearFilters}>
+            Сбросить
+          </button>
+        )}
+        <span className="ml-auto" aria-live="polite">
+          Задач: {cards.length}
+          {cards.length > 0 && ' · ' + formatMinutes(totalLogged(cards))}
         </span>
       </div>
-
-      <div className="grid min-h-0 flex-1 grid-cols-4 gap-3">
-        {TASK_STATUSES.map((status) => {
+      {(error || problem) && (
+        <div role="alert" className="text-sm text-danger">
+          {error ?? problem}
+          <button
+            className={smallButton}
+            onClick={() => {
+              dismissError();
+              loadOptions();
+              void load();
+            }}
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+      {wipLimit > 0 && inProgress > wipLimit && (
+        <p role="status" className="text-sm text-warn">
+          Лимит превышен. В работе сейчас {inProgress}, установленный максимум — {wipLimit}.
+        </p>
+      )}
+      {filtered && cards.length === 0 && !busy && (
+        <p className="text-sm text-ink-2">
+          По выбранным условиям задач нет.{' '}
+          <button className="text-accent" onClick={clearFilters}>
+            Сбросить фильтры
+          </button>
+        </p>
+      )}
+      <div className={view === 'list' ? 'task-list' : 'task-board'}>
+        {TASK_STATUSES.filter((st) => !statusFilter || st === statusFilter).map((status) => {
           const column = byStatus(cards, status);
-          const dropHere = drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
-
+          const dropHere =
+            drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
+          const label = TASK_STATUS_RU[status];
           return (
             <section
               key={status}
-              ref={(element) => {
-                if (element === null) columns.current.delete(status);
-                else columns.current.set(status, element);
+              data-status={status}
+              aria-label={label}
+              ref={(el) => {
+                if (el) columns.current.set(status, el);
+                else columns.current.delete(status);
               }}
-              className={`flex min-h-0 flex-col rounded-app border bg-surface ${
-                dropHere ? 'border-accent' : 'border-line'
-              }`}
+              className={dropHere ? 'task-lane drop-here' : 'task-lane'}
             >
-              <header className="flex items-center gap-2 border-b border-line px-3 py-2">
-                <span className="text-sm font-medium">{TASK_STATUS_RU[status]}</span>
-                <span className="text-xs text-ink-3">{column.length}</span>
+              <header>
+                <span className="status-dot" />
+                <h2>{label}</h2>
+                <span className="lane-count">{column.length}</span>
+                <button
+                  aria-label={'Добавить задачу в «' + label + '»'}
+                  title="Новая задача"
+                  onClick={() => setAdding(status)}
+                >
+                  <Icon name="plus" />
+                </button>
               </header>
-
-              <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-                {column.map((card, index) => (
-                  <div key={card.id}>
-                    {dropHere && drag?.drop.index === index && <DropLine />}
-                    <Card
-                      card={card}
-                      dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
-                      onGrab={(event) => {
-                        if (event.button !== 0) return;
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                        setDrag({
-                          card,
-                          originX: event.clientX,
-                          originY: event.clientY,
-                          x: event.clientX,
-                          y: event.clientY,
-                          moved: 0,
-                          drop: { status: card.status, index }
-                        });
-                      }}
-                      onPointerMove={onPointerMove}
-                      onPointerUp={onPointerUp}
-                      onToggleBillable={() => void setBillable(card.id, card.isBillable !== 1)}
-                      onTags={() => setTagsFor(card)}
-                    />
-                  </div>
-                ))}
-                {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
-
-                {column.length === 0 && !dropHere && (
-                  <p className="px-1 py-6 text-center text-xs text-ink-3">пусто</p>
-                )}
-
-                {adding?.status === status ? (
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const title = adding.title.trim();
-                      // Проект берём до асинхронной части: внутри замыкания
-                      // проверка на null уже не сужает тип, да и фильтр к тому
-                      // моменту мог смениться.
-                      const projectId = filter.projectId;
-                      if (title === '' || projectId === null) return;
-                      void (async () => {
-                        await api().tasks.create({
-                          projectId,
-                          title,
-                          description: '',
-                          status,
-                          priority: 'normal',
-                          isBillable: true,
-                          estimateMinutes: null,
-                          fixedPrice: '',
-                          plannedFrom: null,
-                          plannedTo: null
-                        });
-                        setAdding(null);
-                        await load();
-                      })();
-                    }}
-                  >
-                    <input
-                      autoFocus
-                      className={inputClass}
-                      placeholder="название задачи"
-                      value={adding.title}
-                      onChange={(event) => setAdding({ status, title: event.target.value })}
-                      onBlur={() => setAdding(null)}
-                    />
-                  </form>
-                ) : (
-                  filter.projectId !== null && (
-                    <button
-                      className="w-full rounded-lg border border-dashed border-line px-2 py-1.5 text-xs text-ink-3 hover:bg-surface-2"
-                      onClick={() => setAdding({ status, title: '' })}
-                    >
-                      + задача
+              <div className="lane-content">
+                {column.map((card, index) =>
+                  view === 'list' ? (
+                    <button className="task-row" key={card.id} onClick={() => setEditing(card)}>
+                      <span className="truncate font-medium">
+                        <TagDots tags={card.tags} /> {card.title}
+                      </span>
+                      <span className="truncate">
+                        {card.clientName} · {card.projectName}
+                      </span>
+                      <span>{TASK_PRIORITY_RU[card.priority]}</span>
+                      <span>{card.isBillable ? 'Оплачивается' : 'Без оплаты'}</span>
+                      <span className="text-right">
+                        {formatMinutes(card.loggedMinutes)}
+                        {card.estimateMinutes !== null &&
+                          ' / ' + formatMinutes(card.estimateMinutes)}
+                      </span>
                     </button>
+                  ) : (
+                    <div key={card.id}>
+                      {dropHere && drag?.drop.index === index && <DropLine />}
+                      <Card
+                        card={card}
+                        dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
+                        onGrab={(event) => {
+                          if (event.button !== 0) return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          setDrag({
+                            card,
+                            originX: event.clientX,
+                            originY: event.clientY,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: 0,
+                            drop: { status, index }
+                          });
+                        }}
+                        onToggleBillable={() => void setBillable(card.id, card.isBillable !== 1)}
+                        onOpen={() => setEditing(card)}
+                      />
+                    </div>
                   )
+                )}
+                {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
+                {(view === 'board' || !column.length) && (
+                  <button className="add-task" onClick={() => setAdding(status)}>
+                    <Icon name="plus" />
+                    Добавить задачу
+                  </button>
                 )}
               </div>
             </section>
           );
         })}
       </div>
-
-      {filter.projectId === null && (
-        <p className="text-xs text-ink-3">
-          Чтобы добавлять задачи прямо с доски, выберите проект: новая задача должна знать, к
-          какому проекту относится.
-        </p>
-      )}
-
-      {/* Карточка под указателем: показывает, что именно переносится. */}
       {drag !== null && drag.moved >= DRAG_THRESHOLD && (
         <div
           className="pointer-events-none fixed z-50 w-56 rounded-lg border border-accent bg-surface px-2 py-1.5 text-xs shadow-lg"
@@ -308,21 +382,32 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
           {drag.card.title}
         </div>
       )}
-
-      {editing !== null && (
+      {(adding || editing) && (
         <TaskForm
-          projectId={editing.projectId}
           initial={editing}
+          allowProjectChoice={!lockedProjectId}
+          projectId={editing?.projectId ?? lockedProjectId ?? filter.projectId}
+          defaultStatus={adding ?? 'todo'}
+          defaultTag={filter.tagId}
+          onSaved={(saved) => {
+            if (adding) {
+              setQuery('');
+              setStatusFilter('');
+              if (filter.projectId && saved.projectId !== filter.projectId)
+                void setFilter({ projectId: saved.projectId });
+              if (filter.tagId && !saved.tagIds?.includes(filter.tagId))
+                void setFilter({ tagId: null });
+              if (!saved.isBillable) void setFilter({ billableOnly: false });
+            }
+          }}
           onClose={() => {
+            setAdding(null);
             setEditing(null);
             void load();
+            loadOptions();
           }}
         />
       )}
-
-      {tagsFor !== null && <TagsDialog card={tagsFor} onClose={() => setTagsFor(null)} />}
-
-      {busy && <span className="sr-only">идёт обновление</span>}
     </div>
   );
 }
@@ -358,115 +443,67 @@ function Card({
   card,
   dragging,
   onGrab,
-  onPointerMove,
-  onPointerUp,
   onToggleBillable,
-  onTags
+  onOpen
 }: {
   card: BoardCard;
   dragging: boolean;
   onGrab: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  onPointerUp: () => void;
   onToggleBillable: () => void;
-  onTags: () => void;
+  onOpen: () => void;
 }): ReactElement {
-  const over =
-    card.estimateMinutes !== null &&
-    card.estimateMinutes > 0 &&
-    card.loggedMinutes > card.estimateMinutes;
-
   return (
     <div
       data-card={card.id}
+      className={'task-card' + (dragging ? ' dragging' : '')}
       onPointerDown={onGrab}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      className={`cursor-grab rounded-lg border border-line bg-surface-2 px-2.5 py-2 ${
-        dragging ? 'opacity-40' : 'hover:border-accent/50'
-      }`}
     >
-      <div className="flex items-start gap-1.5">
-        <TagDots tags={card.tags} />
-        <span className="min-w-0 flex-1 text-sm font-medium leading-tight">{card.title}</span>
-      </div>
-
-      <div className="mt-1 truncate text-[11px] text-ink-3">
+      <div className="task-context" title={card.clientName + ' · ' + card.projectName}>
         {card.clientName} · {card.projectName}
       </div>
-
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-3">
+      <button
+        className="task-title"
+        onClick={(event) => {
+          if (event.detail === 0) onOpen();
+        }}
+      >
+        {card.title}
+      </button>
+      {card.tags.length > 0 && (
+        <div className="tag-row">
+          {card.tags.map((tag) => (
+            <span key={tag.id}>
+              <i style={{ backgroundColor: tag.colour }} />
+              {tag.name}
+            </span>
+          ))}
+        </div>
+      )}
+      <footer>
         {card.priority !== 'normal' && (
           <span className={card.priority === 'high' ? 'text-warn' : ''}>
             {TASK_PRIORITY_RU[card.priority]}
           </span>
         )}
-
-        {card.loggedMinutes > 0 && (
-          <span className={over ? 'text-warn' : ''}>
+        {(card.loggedMinutes > 0 || card.estimateMinutes !== null) && (
+          <span
+            className={
+              card.estimateMinutes && card.loggedMinutes > card.estimateMinutes ? 'text-warn' : ''
+            }
+          >
             {formatMinutes(card.loggedMinutes)}
-            {card.estimateMinutes !== null && ` из ${formatMinutes(card.estimateMinutes)}`}
+            {card.estimateMinutes !== null && ' / ' + formatMinutes(card.estimateMinutes)}
           </span>
         )}
-        {card.loggedMinutes === 0 && card.estimateMinutes !== null && (
-          <span>оценка {formatMinutes(card.estimateMinutes)}</span>
-        )}
-
         <button
-          // Нажатие не должно превращаться в перенос карточки.
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={onToggleBillable}
-          className={`rounded px-1.5 py-0.5 ${
-            card.isBillable === 1 ? 'bg-ok/15 text-ok' : 'bg-surface text-ink-3'
-          }`}
-          title="Оплачиваемая ли работа"
+          aria-pressed={card.isBillable === 1}
+          title="Изменить оплачиваемость"
         >
-          {card.isBillable === 1 ? '₽ оплачивается' : '₽ нет'}
+          {card.isBillable ? 'Оплачивается' : 'Без оплаты'}
         </button>
-
-        <button
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={onTags}
-          className="rounded px-1.5 py-0.5 hover:bg-surface"
-          title="Теги задачи"
-        >
-          теги
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Теги задачи отдельным окошком: на карточке для них нет места. */
-function TagsDialog({ card, onClose }: { card: BoardCard; onClose: () => void }): ReactElement {
-  const { setTags } = useBoard();
-  const [selected, setSelected] = useState<string[]>(card.tags.map((tag) => tag.id));
-
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6">
-      <div className="w-full max-w-md rounded-app border border-line bg-surface p-5">
-        <h2 className="mb-1 text-sm font-medium">Теги задачи</h2>
-        <p className="mb-4 text-xs text-ink-3">{card.title}</p>
-
-        <TagPicker selected={selected} onChange={setSelected} />
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button className={smallButton} onClick={onClose}>
-            Отмена
-          </button>
-          <button
-            className={plainButton}
-            onClick={() => {
-              void (async () => {
-                await setTags(card.id, selected);
-                onClose();
-              })();
-            }}
-          >
-            Сохранить
-          </button>
-        </div>
-      </div>
+      </footer>
     </div>
   );
 }

@@ -1,7 +1,15 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import { playBreakEnd, playBreakStart } from '@/sound';
-import { addDays, dayKey, endOfDay, startOfDay, startOfWeek, weekDays } from '@shared/dates';
+import {
+  setTimeZone,
+  addDays,
+  dayKey,
+  endOfDay,
+  startOfDay,
+  startOfWeek,
+  weekDays
+} from '@shared/dates';
 import { isStepMinutes, type StepMinutes } from '@shared/grid';
 import type {
   AppSettings,
@@ -47,7 +55,10 @@ interface TimerStoreState {
   resume: () => Promise<void>;
   stop: () => Promise<void>;
   discard: () => Promise<void>;
-  resolveRecovery: (action: 'continue' | 'close' | 'discard', endedAt: number | null) => Promise<void>;
+  resolveRecovery: (
+    action: 'continue' | 'close' | 'discard',
+    endedAt: number | null
+  ) => Promise<void>;
 
   saveSession: (id: string | null, input: SessionInput) => Promise<void>;
   removeSession: (id: string) => Promise<void>;
@@ -93,7 +104,10 @@ export const useTimer = create<TimerStoreState>((set, get) => {
     const from = startOfDay(addDays(get().weekStart, -1));
     const to = endOfDay(week[6] ?? get().weekStart);
 
-    const [timer, sessions] = await Promise.all([api().timer.state(), api().sessions.list(from, to)]);
+    const [timer, sessions] = await Promise.all([
+      api().timer.state(),
+      api().sessions.list(from, to)
+    ]);
     set({ timer, sessions });
   }
 
@@ -112,7 +126,10 @@ export const useTimer = create<TimerStoreState>((set, get) => {
     bootstrap: () =>
       guard(async () => {
         const settings = await api().settings.get();
-        set({ settings });
+        const changed = get().settings?.timeZone !== settings.timeZone;
+        setTimeZone(settings.timeZone);
+        const day = dayKey(Date.now());
+        set(changed ? { settings, day, weekStart: startOfWeek(day) } : { settings });
         await reload();
 
         // Подписка одна на всё время жизни окна: главный процесс сам сообщает
@@ -161,7 +178,8 @@ export const useTimer = create<TimerStoreState>((set, get) => {
 
     setWeek: (weekStart) =>
       guard(async () => {
-        set({ weekStart });
+        const current = dayKey(Date.now());
+        set({ weekStart, day: startOfWeek(current) === weekStart ? current : weekStart });
         await reload();
       }),
 
@@ -226,7 +244,12 @@ export const useTimer = create<TimerStoreState>((set, get) => {
 
     saveSettings: (patch) =>
       guard(async () => {
-        set({ settings: await api().settings.save(patch) });
+        const settings = await api().settings.save(patch);
+        if (settings.timeZone === get().settings?.timeZone) return set({ settings });
+        setTimeZone(settings.timeZone);
+        const day = dayKey(Date.now());
+        set({ settings, day, weekStart: startOfWeek(day) });
+        await reload();
       }),
 
     dismissError: () => set({ error: null }),
