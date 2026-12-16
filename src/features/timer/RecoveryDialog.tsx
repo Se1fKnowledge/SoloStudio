@@ -25,22 +25,28 @@ export function RecoveryDialog(): ReactElement | null {
 }
 
 function RecoveryForm({ session }: { session: SessionView }): ReactElement {
-  const { busy, resolveRecovery } = useTimer();
+  const { busy, error, resolveRecovery } = useTimer();
 
   // Часы здесь не нужны: последняя отметка живости — и есть последний момент,
   // о котором известно, что работа шла.
   const fallback = session.lastHeartbeatAt ?? session.startedAt;
   const [endedAt, setEndedAt] = useState(() => toLocalInput(fallback));
 
+  let end: number | null = null;
+  try {
+    end = endedAt === toLocalInput(fallback) ? fallback : fromLocalInput(endedAt);
+  } catch {
+    // Поле даты очищено или время пропущено при переводе часов.
+  }
   const worked = elapsedMs({ ...session, endedAt: fallback, pausedAt: null }, fallback);
 
   return (
-    <Modal title="Таймер остался запущенным" onClose={() => void resolveRecovery('continue', null)}>
+    <Modal title="Таймер остался запущенным">
       <p className="mb-3 text-sm text-ink-2">
         Прошлый сеанс завершился, пока шла работа над{' '}
         <span className="font-medium text-ink">{session.taskTitle ?? 'отрезком без задачи'}</span>.
-        Начало — {formatClock(session.startedAt)}, последняя отметка —{' '}
-        {formatClock(fallback)}, это {formatElapsed(worked)}.
+        Начало — {formatClock(session.startedAt)}, последняя отметка — {formatClock(fallback)}, это{' '}
+        {formatElapsed(worked)}.
       </p>
       <p className="mb-4 text-sm text-ink-3">Время не потеряно. Выберите, что с ним сделать.</p>
 
@@ -53,6 +59,11 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
         />
       </Field>
 
+      {(error || end === null || end < session.startedAt) && (
+        <p role="alert" className="text-danger">
+          {error ?? 'Проверьте время окончания'}
+        </p>
+      )}
       <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button
           className={ghostButton}
@@ -67,8 +78,8 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
         </button>
         <button
           className={plainButton}
-          disabled={busy}
-          onClick={() => void resolveRecovery('close', fromLocalInput(endedAt))}
+          disabled={busy || end === null || end < session.startedAt}
+          onClick={() => void resolveRecovery('close', end)}
         >
           Закрыть отрезок
         </button>

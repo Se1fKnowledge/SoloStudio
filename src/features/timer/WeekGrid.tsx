@@ -6,10 +6,11 @@ import {
   type ReactElement
 } from 'react';
 import { useNow, useToday } from '@/clock';
-import { formatMinor, toInputValue } from '@shared/money';
+import { formatTotals, formatMinor, toInputValue } from '@shared/money';
 import { formatMinutes, elapsedMs, minutesFromMs } from '@shared/timer-math';
 import {
   DAY_MINUTES,
+  combineDayTime,
   addDays,
   dayKey,
   formatClock,
@@ -98,10 +99,9 @@ export function WeekGrid(): ReactElement {
   const weekMinutes = closed
     .filter((session) => days.includes(dayKey(session.startedAt)))
     .reduce((sum, session) => sum + session.minutes, 0);
-  const weekAmount = closed
-    .filter((session) => days.includes(dayKey(session.startedAt)) && session.isBillable === 1)
-    .reduce((sum, session) => sum + session.amountMinor, 0);
-  const currency = closed[0]?.currency ?? 'RUB';
+  const weekAmount = formatTotals(
+    closed.filter((session) => days.includes(dayKey(session.startedAt)) && session.isBillable === 1)
+  );
 
   /** Минуты от начала суток по положению указателя внутри столбца. */
   function minutesAt(key: string, clientY: number): number {
@@ -175,14 +175,27 @@ export function WeekGrid(): ReactElement {
     }
 
     // Перенос сохраняет длительность, растягивание — второй край.
-    const base = startOfDay(finished.day);
-    const startedAt = base + finished.startMinutes * 60_000;
-    const endedAt =
-      finished.kind === 'move'
-        ? startedAt + finished.durationMs
-        : base + finished.endMinutes * 60_000;
-
-    void saveSession(finished.session.id, inputFrom(finished.session, startedAt, endedAt));
+    const at = (min: number): number =>
+      min >= DAY_MINUTES
+        ? startOfDay(addDays(finished.day, 1))
+        : combineDayTime(finished.day, formatMinutesOfDay(min));
+    try {
+      const startedAt =
+        finished.kind === 'resize' && finished.edge === 'end'
+          ? finished.session.startedAt
+          : at(finished.startMinutes);
+      const endedAt =
+        finished.kind === 'move'
+          ? startedAt + finished.durationMs
+          : finished.edge === 'start'
+            ? finished.session.endedAt!
+            : at(finished.endMinutes);
+      void saveSession(finished.session.id, inputFrom(finished.session, startedAt, endedAt));
+    } catch {
+      useTimer.setState({
+        error: 'Это местное время пропущено при переводе часов. Выберите другое время.'
+      });
+    }
   }
 
   return (
@@ -203,7 +216,7 @@ export function WeekGrid(): ReactElement {
 
         <span className="ml-auto text-sm text-ink-2">
           за неделю {formatMinutes(weekMinutes)}
-          {` · ${formatMinor(weekAmount, currency)}`}
+          {` · ${weekAmount}`}
         </span>
       </header>
 
@@ -273,10 +286,19 @@ export function WeekGrid(): ReactElement {
               // своим прежним границам.
               const pieces: { session: SessionView; slice: DaySlice }[] = [];
               for (const session of closed) {
-                if (gesture !== null && gesture.kind !== 'create' && gesture.session.id === session.id) {
+                if (
+                  gesture !== null &&
+                  gesture.kind !== 'create' &&
+                  gesture.session.id === session.id
+                ) {
                   continue;
                 }
-                const slice = sliceForDay(session.startedAt, session.endedAt ?? dayStart, dayStart, dayEnd);
+                const slice = sliceForDay(
+                  session.startedAt,
+                  session.endedAt ?? dayStart,
+                  dayStart,
+                  dayEnd
+                );
                 if (slice !== null) pieces.push({ session, slice });
               }
               const lanes = layoutDay(pieces.map((piece) => piece.slice));
@@ -324,7 +346,7 @@ export function WeekGrid(): ReactElement {
                       onGrab={(event, edge) => {
                         event.stopPropagation();
                         if (event.button !== 0) return;
-                        event.currentTarget.setPointerCapture(event.pointerId);
+                        columns.current.get(key)?.setPointerCapture(event.pointerId);
                         const pointerMinutes = minutesAt(key, event.clientY);
                         const common = {
                           session: piece.session,
@@ -353,8 +375,6 @@ export function WeekGrid(): ReactElement {
                               }
                         );
                       }}
-                      onPointerMove={onPointerMove}
-                      onPointerUp={onPointerUp}
                     />
                   ))}
 
@@ -371,7 +391,7 @@ export function WeekGrid(): ReactElement {
                     <GesturePreview gesture={gesture} step={step} dayHeight={dayHeight} />
                   )}
 
-                  {key === today && <NowLine dayStart={dayStart} dayHeight={dayHeight} />}
+                  {key === today && <NowLine dayHeight={dayHeight} />}
                 </div>
               );
             })}
@@ -462,17 +482,13 @@ function Block({
   slice,
   place,
   dayHeight,
-  onGrab,
-  onPointerMove,
-  onPointerUp
+  onGrab
 }: {
   session: SessionView;
   slice: DaySlice;
   place: Lane;
   dayHeight: number;
   onGrab: (event: ReactPointerEvent<HTMLDivElement>, edge: 'start' | 'end' | null) => void;
-  onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  onPointerUp: () => void;
 }): ReactElement {
   const top = (slice.topMinutes / DAY_MINUTES) * dayHeight;
   const height = Math.max(14, (slice.lengthMinutes / DAY_MINUTES) * dayHeight);
@@ -493,8 +509,6 @@ function Block({
       data-top={slice.topMinutes}
       data-length={slice.lengthMinutes}
       onPointerDown={(event) => onGrab(event, null)}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
       title={`${formatClock(session.startedAt)}–${formatClock(
         session.endedAt ?? session.startedAt
       )} · ${session.taskTitle ?? session.projectName ?? 'без задачи'}`}
@@ -512,16 +526,12 @@ function Block({
       {!slice.cutStart && (
         <div
           onPointerDown={(event) => onGrab(event, 'start')}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
           className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize"
         />
       )}
       {!slice.cutEnd && (
         <div
           onPointerDown={(event) => onGrab(event, 'end')}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
           className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize"
         />
       )}
@@ -540,8 +550,8 @@ function Block({
       </span>
       {!tight && (
         <span className="block truncate text-ink-2">
-          {formatMinutesOfDay(slice.topMinutes)}–
-          {formatMinutesOfDay(slice.topMinutes + slice.lengthMinutes)}
+          {slice.cutStart ? '00:00' : formatClock(session.startedAt)}–
+          {slice.cutEnd ? '00:00' : formatClock(session.endedAt ?? session.startedAt)}
           {session.note !== '' && ` · ${session.note}`}
         </span>
       )}
@@ -634,9 +644,9 @@ function GesturePreview({
   );
 }
 
-function NowLine({ dayStart, dayHeight }: { dayStart: number; dayHeight: number }): ReactElement {
+function NowLine({ dayHeight }: { dayHeight: number }): ReactElement {
   const now = useNow();
-  const top = ((now - dayStart) / (DAY_MINUTES * 60_000)) * dayHeight;
+  const top = (minutesOfDay(now) / DAY_MINUTES) * dayHeight;
 
   return (
     <div

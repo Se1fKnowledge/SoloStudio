@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { formatMinor } from '@shared/money';
+import { formatTotals, formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { addDays, dayKey, formatClock, humanDay } from '@shared/dates';
 import { useToday } from '@/clock';
@@ -26,10 +26,8 @@ export function SessionsToday(): ReactElement {
   const billableMinutes = closed
     .filter((session) => session.isBillable === 1)
     .reduce((sum, session) => sum + session.minutes, 0);
-  const totalAmount = closed
-    .filter((session) => session.isBillable === 1)
-    .reduce((sum, session) => sum + session.amountMinor, 0);
-  const currency = closed[0]?.currency ?? 'RUB';
+  const totalAmount = formatTotals(closed.filter((session) => session.isBillable === 1));
+
   const drafts = closed.filter((session) => session.state === 'draft').map((session) => session.id);
 
   return (
@@ -54,7 +52,7 @@ export function SessionsToday(): ReactElement {
         <span className="ml-auto text-sm text-ink-2">
           {formatMinutes(totalMinutes)}
           {billableMinutes !== totalMinutes && ` · оплачиваемого ${formatMinutes(billableMinutes)}`}
-          {` · ${formatMinor(totalAmount, currency)}`}
+          {` · ${totalAmount}`}
         </span>
 
         {drafts.length > 0 && (
@@ -107,7 +105,9 @@ export function SessionsToday(): ReactElement {
                   {session.endedAt !== null && dayKey(session.endedAt) !== day && (
                     <span className="text-warn">через полночь</span>
                   )}
-                  {session.source === 'manual' && <span className="text-warn">внесено вручную</span>}
+                  {session.source === 'manual' && (
+                    <span className="text-warn">внесено вручную</span>
+                  )}
                   {session.isEdited === 1 && <span className="text-warn">правлено</span>}
                   {session.isAmountOverridden === 1 && (
                     <span className="text-warn">стоимость задана вручную</span>
@@ -122,7 +122,9 @@ export function SessionsToday(): ReactElement {
                 {session.endedAt === null ? '—' : formatMinutes(session.minutes)}
               </div>
               <div className="w-28 shrink-0 text-right font-mono text-sm">
-                {session.endedAt === null ? '—' : formatMinor(session.amountMinor, session.currency)}
+                {session.endedAt === null
+                  ? '—'
+                  : formatMinor(session.amountMinor, session.currency)}
               </div>
 
               {session.endedAt !== null && session.state !== 'invoiced' && (

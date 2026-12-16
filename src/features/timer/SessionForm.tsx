@@ -1,15 +1,13 @@
 import { useState, type ReactElement } from 'react';
 import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, primaryButton } from '@shared/ui/Field';
-import { combineDayTime, dayKey, formatClock } from '@shared/dates';
+import { addDays, combineDayTime, dayKey, formatClock, formatMinutesOfDay } from '@shared/dates';
 import { formatMinutes, minutesFromMs } from '@shared/timer-math';
 import { toInputValue } from '@shared/money';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { NO_TARGET, TargetPicker, type Target } from './TargetPicker';
 import { TagPicker } from '../tags/TagPicker';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Ручной ввод и правка учтённого отрезка (БТ2.7, БТ2.8).
@@ -54,11 +52,11 @@ export function SessionForm({
   const [note, setNote] = useState(initial?.note ?? '');
   const [isBillable, setIsBillable] = useState(initial === null ? true : initial.isBillable === 1);
   const [from, setFrom] = useState(() =>
-    initial === null ? minutesToTime(startMinutes ?? 9 * 60) : formatClock(initial.startedAt)
+    initial === null ? formatMinutesOfDay(startMinutes ?? 9 * 60) : formatClock(initial.startedAt)
   );
   const [to, setTo] = useState(() =>
     initial === null
-      ? minutesToTime(endMinutes ?? 10 * 60)
+      ? formatMinutesOfDay(endMinutes ?? 10 * 60)
       : formatClock(initial.endedAt ?? initial.startedAt)
   );
   const [amount, setAmount] = useState(
@@ -67,16 +65,27 @@ export function SessionForm({
       : ''
   );
 
-  const bounds = safeBounds(dayValue, from, to);
-  const crossesMidnight = bounds !== null && to <= from;
-  const minutes = bounds === null ? 0 : minutesFromMs(bounds.endedAt - bounds.startedAt);
+  const [durationDraft, setDurationDraft] = useState<string | null>(null);
+  const [durationOverride, setDurationOverride] = useState<number | null>(null);
+  const [tagPending, setTagPending] = useState(false);
+  const pausedMs = initial?.pausedMs ?? 0;
+  const bounds = safeBounds(dayValue, from, to, initial, durationOverride);
+  const crossesMidnight = bounds !== null && dayKey(bounds.endedAt) !== dayValue;
+  const minutes =
+    bounds === null ? 0 : minutesFromMs(Math.max(0, bounds.endedAt - bounds.startedAt - pausedMs));
+  const invalidDuration =
+    durationDraft !== null && (parseDuration(durationDraft) !== minutes || minutes === 0);
+  function resetDuration(): void {
+    setDurationDraft(null);
+    setDurationOverride(null);
+  }
 
   return (
     <Modal title={initial === null ? 'Внести время вручную' : 'Правка отрезка'} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (bounds === null) return;
+          if (bounds === null || invalidDuration || tagPending) return;
           void (async () => {
             await saveSession(initial?.id ?? null, {
               taskId: target.taskId,
@@ -103,7 +112,10 @@ export function SessionForm({
               type="date"
               className={inputClass}
               value={dayValue}
-              onChange={(event) => setDayValue(event.target.value)}
+              onChange={(event) => {
+                resetDuration();
+                setDayValue(event.target.value);
+              }}
             />
           </Field>
           <Field label="Начало">
@@ -111,7 +123,10 @@ export function SessionForm({
               type="time"
               className={inputClass}
               value={from}
-              onChange={(event) => setFrom(event.target.value)}
+              onChange={(event) => {
+                resetDuration();
+                setFrom(event.target.value);
+              }}
             />
           </Field>
           <Field label="Окончание">
@@ -119,7 +134,10 @@ export function SessionForm({
               type="time"
               className={inputClass}
               value={to}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={(event) => {
+                resetDuration();
+                setTo(event.target.value);
+              }}
             />
           </Field>
           {/* БТ2.8 требует правки и общей длительности, а не только границ:
@@ -127,11 +145,18 @@ export function SessionForm({
           <Field label="Длительность">
             <input
               className={inputClass}
-              value={durationText(minutes)}
+              value={durationDraft ?? durationText(minutes)}
+              placeholder="1:30"
+              onBlur={() => {
+                if (!invalidDuration) setDurationDraft(null);
+              }}
               onChange={(event) => {
-                const wanted = parseDuration(event.target.value);
-                if (wanted === null || bounds === null) return;
-                setTo(minutesToTime((startOfDayMinutes(from) + wanted) % (24 * 60)));
+                const value = event.target.value;
+                setDurationDraft(value);
+                const wanted = parseDuration(value);
+                if (wanted === null || wanted <= 0 || !bounds) return;
+                setDurationOverride(wanted);
+                setTo(formatClock(bounds.startedAt + pausedMs + wanted * 60_000));
               }}
             />
           </Field>
@@ -139,25 +164,34 @@ export function SessionForm({
 
         <p className="mb-3 -mt-1 text-xs text-ink-3">
           {bounds === null ? (
-            <span className="text-danger">Проверьте день и время.</span>
+            <span className="text-danger">
+              Проверьте день и время. При переводе часов некоторые минуты могут отсутствовать.
+            </span>
+          ) : invalidDuration ? (
+            <span className="text-danger">Введите длительность в минутах или в формате Ч:ММ.</span>
           ) : (
             <>
               Выйдет {formatMinutes(minutes)}
+              {pausedMs > 0 && ' · паузы вычтены'}
               {crossesMidnight && (
-                <span className="text-warn"> · через полночь, окончание на следующий день</span>
+                <span className="text-warn"> · окончание {dayKey(bounds.endedAt)}</span>
               )}
             </>
           )}
         </p>
 
-        <TagPicker selected={tagIds} onChange={setTagIds} />
+        <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
 
         <Field label="Описание" hint="попадёт в отчёт клиенту">
           <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
 
         <Field label="Стоимость" hint="пусто — посчитать из времени и ставки">
-          <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input
+            className={inputClass}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
         </Field>
 
         <label className="mb-3 flex items-center gap-2 text-sm">
@@ -192,23 +226,17 @@ export function SessionForm({
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy || bounds === null}>
+          <button
+            type="submit"
+            className={primaryButton}
+            disabled={busy || bounds === null || invalidDuration || tagPending}
+          >
             Сохранить
           </button>
         </div>
       </form>
     </Modal>
   );
-}
-
-function minutesToTime(minutes: number): string {
-  const whole = Math.max(0, Math.min(24 * 60 - 1, Math.round(minutes)));
-  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
-}
-
-function startOfDayMinutes(time: string): number {
-  const match = /^(\d{1,2}):(\d{2})/.exec(time);
-  return match === null ? 0 : Number(match[1]) * 60 + Number(match[2]);
 }
 
 /** Минуты → «2:30». Так длительность и читается, и вводится. */
@@ -221,6 +249,7 @@ function parseDuration(value: string): number | null {
   const clean = value.trim();
   const withColon = /^(\d{1,2}):(\d{1,2})$/.exec(clean);
   if (withColon !== null) {
+    if (Number(withColon[2]) > 59) return null;
     return Number(withColon[1]) * 60 + Number(withColon[2]);
   }
   if (/^\d{1,4}$/.test(clean)) return Number(clean);
@@ -236,14 +265,22 @@ function parseDuration(value: string): number | null {
 function safeBounds(
   day: string,
   from: string,
-  to: string
+  to: string,
+  initial: SessionView | null,
+  duration: number | null
 ): { startedAt: number; endedAt: number } | null {
   try {
-    const startedAt = combineDayTime(day, from);
-    const sameDayEnd = combineDayTime(day, to);
-    // Окончание не позже начала означает переход через полночь.
-    const endedAt = sameDayEnd > startedAt ? sameDayEnd : sameDayEnd + DAY_MS;
-    return Number.isFinite(startedAt) && Number.isFinite(endedAt) ? { startedAt, endedAt } : null;
+    // При изменении только описания сохраняем секунды и вхождение повторного часа.
+    const sameStart =
+      initial && day === dayKey(initial.startedAt) && from === formatClock(initial.startedAt);
+    const startedAt = sameStart ? initial.startedAt : combineDayTime(day, from);
+    const endedAt =
+      duration !== null
+        ? startedAt + (initial?.pausedMs ?? 0) + duration * 60_000
+        : sameStart && initial.endedAt !== null && to === formatClock(initial.endedAt)
+          ? initial.endedAt
+          : combineDayTime(to <= from ? addDays(day, 1) : day, to);
+    return endedAt > startedAt ? { startedAt, endedAt } : null;
   } catch {
     return null;
   }
