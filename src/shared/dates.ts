@@ -23,7 +23,9 @@ export function startOfDay(key: string): number {
 }
 
 export function endOfDay(key: string): number {
-  return startOfDay(key) + 24 * 60 * 60 * 1000 - 1;
+  // При переводе часов до следующей местной полуночи может пройти 23 или 25 часов.
+  const date = new Date(startOfDay(key));
+  return date.setHours(24, 0, 0, 0) - 1;
 }
 
 export function addDays(key: string, days: number): string {
