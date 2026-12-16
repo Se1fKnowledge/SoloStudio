@@ -30,14 +30,16 @@ import { tmpdir } from 'node:os';
 const root = resolve(import.meta.dirname, '..');
 const releaseRoot = join(root, 'release');
 
-/** Относительный путь до исполняемого файла внутри распакованной сборки. */
+// У стабильной и тестовой версий разные имена и папки профиля.
+// На Linux electron-builder берёт имя бинарника из name, на остальных ОС из productName.
+const { name, productName, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const EXECUTABLE_BY_PLATFORM = {
-  win32: ['win-unpacked/SoloStudio.exe'],
+  win32: [`win-unpacked/${productName}.exe`],
   darwin: [
-    'mac-arm64/SoloStudio.app/Contents/MacOS/SoloStudio',
-    'mac/SoloStudio.app/Contents/MacOS/SoloStudio'
+    `mac-arm64/${productName}.app/Contents/MacOS/${productName}`,
+    `mac/${productName}.app/Contents/MacOS/${productName}`
   ],
-  linux: ['linux-unpacked/solostudio', 'linux-unpacked/SoloStudio']
+  linux: [`linux-unpacked/${name}`, `linux-unpacked/${productName}`]
 };
 
 /**
@@ -75,7 +77,6 @@ function findExecutable() {
     fail(`Платформа ${process.platform} не описана в скрипте проверки.`);
   }
 
-  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const versionDir = join(releaseRoot, version);
 
   if (!existsSync(versionDir)) {
