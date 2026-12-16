@@ -39,8 +39,12 @@ export function ReportsPage(): ReactElement {
   /** null — черновик; иначе открыт выданный отчёт. */
   const [openReportId, setOpenReportId] = useState<string | null>(null);
 
-  const [document, setDocument] = useState<ReportDocument | null>(null);
-  const [html, setHtml] = useState('');
+  const [preview, setPreview] = useState<{
+    source: ReportSource;
+    revision: number;
+    doc: ReportDocument;
+    html: string;
+  } | null>(null);
   const [issued, setIssued] = useState<ReportListRow[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,8 +77,7 @@ export function ReportsPage(): ReactElement {
     void Promise.all([load, api().reports.html(source)])
       .then(([doc, markup]) => {
         if (cancelled) return;
-        setDocument(doc);
-        setHtml(markup);
+        setPreview({ source, revision, doc, html: markup });
         setError(null);
       })
       .catch((cause: unknown) => {
@@ -92,6 +95,10 @@ export function ReportsPage(): ReactElement {
       .then(setIssued)
       .catch((cause: unknown) => setError(message(cause)));
   }, [projectId, revision]);
+
+  // Старый документ не должен оставаться доступным после смены проекта или периода.
+  const current = preview?.source === source && preview.revision === revision ? preview : null;
+  const document = current?.doc ?? null;
 
   function choose(value: PeriodPreset): void {
     setPreset(value);
@@ -219,12 +226,16 @@ export function ReportsPage(): ReactElement {
 
       {error !== null && <p className="text-sm text-danger">{error}</p>}
 
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section className="flex min-h-[28rem] flex-col overflow-hidden rounded-app border border-line bg-white">
+      <div className="report-layout grid min-h-0 flex-1 gap-4">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-app border border-line bg-white">
           {projects.length === 0 ? (
             <p className="m-auto max-w-sm p-6 text-center text-sm text-neutral-500">
               Отчёт строится по проекту. Заведите клиента и проект на вкладке «Проекты», учтите
               время — и здесь появится документ.
+            </p>
+          ) : current === null ? (
+            <p className="m-auto p-5 text-sm text-neutral-500">
+              {error ? 'Проверьте параметры отчёта' : 'Готовим отчёт…'}
             </p>
           ) : (
             <iframe
@@ -232,8 +243,8 @@ export function ReportsPage(): ReactElement {
               // Пустой sandbox запрещает документу всё, включая скрипты: это
               // бумага для чтения, ей нечего исполнять.
               sandbox=""
-              srcDoc={html}
-              className="h-full min-h-[28rem] w-full flex-1"
+              srcDoc={current.html}
+              className="h-full min-h-0 w-full flex-1"
             />
           )}
         </section>
