@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 
-/** Подпись над полем ввода. Оформления минимум: M1 про данные, не про красоту. */
+/** Подпись над полем ввода. Подсказка остаётся видимой при вводе. */
 export function Field({
   label,
   hint,
@@ -23,9 +23,9 @@ export const inputClass =
   'w-full rounded-lg border border-line bg-surface-2 px-3 py-2 outline-none focus:border-accent';
 
 export const primaryButton =
-  'rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50';
+  'studio-primary rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50';
 export const okButton = 'rounded-lg bg-ok px-4 py-2 font-medium text-white disabled:opacity-50';
 export const plainButton =
-  'rounded-lg border border-line px-3 py-2 hover:bg-surface-2 disabled:opacity-50';
+  'studio-button rounded-lg border border-line px-3 py-2 hover:bg-surface-2 disabled:opacity-50';
 export const ghostButton = 'rounded-lg px-3 py-2 text-ink-2 hover:bg-surface-2 disabled:opacity-50';
 export const smallButton = 'rounded px-2 py-1 text-xs text-ink-3 hover:bg-surface-2 hover:text-ink';
