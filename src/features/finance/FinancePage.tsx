@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { useToday } from '@/clock';
-import { formatMinor } from '@shared/money';
+import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
-import { humanDay, shortDay, startOfDay } from '@shared/dates';
+import { humanDay, shortDay, daysBetween, isCalendarDay } from '@shared/dates';
 import {
   PERIOD_PRESETS as PRESETS,
   PERIOD_PRESET_RU as PRESET_RU,
@@ -85,8 +85,6 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
     setPreset(value);
     if (value !== 'custom') setRange(rangeFor(value, today));
   }
-
-  const bucket = summary?.buckets[0] ?? null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -246,25 +244,40 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
             Доли {projectId !== null ? 'задач' : 'проектов'}{' '}
             {metric === 'money' ? 'в заработке' : 'во времени'}
           </h2>
-          <Donut
-            slices={(income?.currencies[0]?.series ?? [])
-              .filter((series) => (metric === 'money' ? series.amountMinor : series.minutes) > 0)
-              .map((series) => ({
-                id: series.id,
-                label: series.label,
-                value: metric === 'money' ? series.amountMinor : series.minutes,
-                hint:
+          {income?.currencies.length === 0 && (
+            <p className="text-sm text-ink-3">За этот период нет работы.</p>
+          )}
+          {income?.currencies.map((row) => (
+            <div className="finance-donut" key={row.currency}>
+              <Donut
+                size={150}
+                slices={row.series
+                  .filter(
+                    (series) => (metric === 'money' ? series.amountMinor : series.minutes) > 0
+                  )
+                  .map((series) => ({
+                    id: series.id,
+                    label: series.label,
+                    value: metric === 'money' ? series.amountMinor : series.minutes,
+                    hint:
+                      metric === 'money'
+                        ? formatMinor(series.amountMinor, row.currency)
+                        : formatMinutes(series.minutes)
+                  }))}
+                total={
                   metric === 'money'
-                    ? formatMinor(series.amountMinor, income?.currencies[0]?.currency ?? 'RUB')
-                    : formatMinutes(series.minutes)
-              }))}
-            total={
-              metric === 'money'
-                ? formatMinor(bucket?.earnedMinor ?? 0, bucket?.currency ?? 'RUB')
-                : formatMinutes(bucket?.minutes ?? 0)
-            }
-            caption={PRESET_RU[preset]}
-          />
+                    ? formatTotals(
+                        row.series.map((s) => ({
+                          currency: row.currency,
+                          amountMinor: s.amountMinor
+                        }))
+                      )
+                    : formatMinutes(row.series.reduce((sum, s) => sum + s.minutes, 0))
+                }
+                caption={income.currencies.length > 1 ? row.currency : PRESET_RU[preset]}
+              />
+            </div>
+          ))}
         </section>
       </div>
 
@@ -452,7 +465,9 @@ const MONTHS_FULL = [
 
 function periodDays(range: FinanceRange): number {
   if (range.to < range.from) return 1;
-  return Math.round((startOfDay(range.to) - startOfDay(range.from)) / 86_400_000) + 1;
+  return isCalendarDay(range.from) && isCalendarDay(range.to)
+    ? daysBetween(range.from, range.to) + 1
+    : 1;
 }
 
 /**
