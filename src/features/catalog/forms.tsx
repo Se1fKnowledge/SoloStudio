@@ -1,7 +1,14 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
-import { Field, inputClass, plainButton, smallButton } from '@shared/ui/Field';
+import {
+  Field,
+  inputClass,
+  plainButton,
+  smallButton,
+  primaryButton,
+  ghostButton
+} from '@shared/ui/Field';
 import { toInputValue } from '@shared/money';
 import {
   BILLING_MODES,
@@ -13,6 +20,7 @@ import {
   type BillingMode,
   type ClientRow,
   type ProjectRow,
+  type ProjectPickerRow,
   type TaskPriority,
   type TaskRow,
   type TaskStatus
@@ -20,6 +28,7 @@ import {
 import { CURRENCY_CODES } from '@shared/money';
 import { useCatalog } from '../../store/catalog';
 import { TagPicker } from '../tags/TagPicker';
+import { useTimer } from '../../store/timer';
 import { Avatar } from '@shared/ui/Avatar';
 
 /**
@@ -31,10 +40,19 @@ async function save(action: () => Promise<void>, onClose: () => void): Promise<v
   if (useCatalog.getState().error === null) onClose();
 }
 
-const actionsRow = 'mt-5 flex justify-end gap-2';
-const primaryButton =
-  'rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50';
-const ghostButton = 'rounded-lg px-4 py-2 text-ink-2 hover:bg-surface-2';
+const actionsRow = 'form-actions mt-5 flex justify-end gap-2';
+
+function FormError(): ReactElement | null {
+  const error = useCatalog((state) => state.error);
+  useEffect(() => {
+    useCatalog.getState().dismissError();
+  }, []);
+  return error ? (
+    <p role="alert" className="my-3 text-sm text-danger">
+      {error}
+    </p>
+  ) : null;
+}
 
 export function ClientForm({
   initial,
@@ -54,6 +72,7 @@ export function ClientForm({
   const [avatar, setAvatar] = useState<string | null>(initial?.avatar ?? null);
   const [links, setLinks] = useState(initial?.links ?? '');
   const [tagIds, setTagIds] = useState<string[]>(initialTagIds);
+  const [tagPending, setTagPending] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
 
   return (
@@ -61,6 +80,7 @@ export function ClientForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || tagPending) return;
           void save(
             () => saveClient(initial?.id ?? null, { name, contact, note, avatar, links, tagIds }),
             onClose
@@ -104,23 +124,44 @@ export function ClientForm({
         </div>
 
         <Field label="Название">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <input
+            className={inputClass}
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
         </Field>
         <Field label="Контакт" hint="почта, телеграм — как удобнее связываться">
-          <input className={inputClass} value={contact} onChange={(e) => setContact(e.target.value)} />
+          <input
+            className={inputClass}
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+          />
         </Field>
         <Field label="Ссылки" hint="по одной в строке: репозиторий, макеты, папка с материалами">
-          <textarea className={inputClass} rows={2} value={links} onChange={(e) => setLinks(e.target.value)} />
+          <textarea
+            className={inputClass}
+            rows={2}
+            value={links}
+            onChange={(e) => setLinks(e.target.value)}
+          />
         </Field>
-        <TagPicker selected={tagIds} onChange={setTagIds} />
+        <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
         <Field label="Заметка">
-          <textarea className={inputClass} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea
+            className={inputClass}
+            rows={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
         </Field>
+        <FormError />
         <div className={actionsRow}>
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy}>
+          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
             Сохранить
           </button>
         </div>
@@ -142,18 +183,20 @@ export function ProjectForm({
   const saveProject = useCatalog((state) => state.saveProject);
   const busy = useCatalog((state) => state.busy);
   const [client, setClient] = useState(initial?.clientId ?? clientId ?? '');
+  const [newClient, setNewClient] = useState(false);
+  const defaults = useTimer((state) => state.settings);
   const [clientOptions, setClientOptions] = useState<ClientRow[]>([]);
 
   useEffect(() => {
-    if (clientId !== null || initial !== null) return;
+    if (clientId !== null || initial !== null || newClient) return;
     void api()
       .clients.list()
-      .then(setClientOptions)
+      .then((list) => setClientOptions(list.filter((row) => row.archivedAt === null)))
       .catch(() => setClientOptions([]));
-  }, [clientId, initial]);
+  }, [clientId, initial, newClient]);
   const [name, setName] = useState(initial?.name ?? '');
   const [note, setNote] = useState(initial?.note ?? '');
-  const [currency, setCurrency] = useState(initial?.currency ?? 'RUB');
+  const [currency, setCurrency] = useState(initial?.currency ?? defaults?.defaultCurrency ?? 'RUB');
   const [billingMode, setBillingMode] = useState<BillingMode>(initial?.billingMode ?? 'hourly');
   const [rate, setRate] = useState(toInputValue(initial?.rateMinorPerHour, currency));
   const [fixedFee, setFixedFee] = useState(toInputValue(initial?.fixedFeeMinor, currency));
@@ -185,25 +228,49 @@ export function ProjectForm({
         }}
       >
         {clientId === null && initial === null && (
-          <Field label="Клиент" hint="проект всегда принадлежит клиенту">
-            <select className={inputClass} value={client} onChange={(e) => setClient(e.target.value)}>
-              <option value="">— выберите клиента —</option>
-              {clientOptions.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <>
+            <Field label="Клиент">
+              <select
+                required
+                className={inputClass}
+                value={client}
+                onChange={(e) => setClient(e.target.value)}
+              >
+                <option value="">— выберите клиента —</option>
+                {clientOptions.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <button
+              type="button"
+              className="mb-3 text-sm text-accent"
+              onClick={() => setNewClient(true)}
+            >
+              + Создать клиента
+            </button>
+          </>
         )}
 
         <Field label="Название">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <input
+            className={inputClass}
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
         </Field>
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Валюта">
-            <select className={inputClass} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <select
+              className={inputClass}
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+            >
               {CURRENCY_CODES.map((code) => (
                 <option key={code} value={code}>
                   {code}
@@ -231,27 +298,52 @@ export function ProjectForm({
             <input className={inputClass} value={rate} onChange={(e) => setRate(e.target.value)} />
           </Field>
           <Field label="Фиксированная сумма" hint="за проект целиком">
-            <input className={inputClass} value={fixedFee} onChange={(e) => setFixedFee(e.target.value)} />
+            <input
+              className={inputClass}
+              value={fixedFee}
+              onChange={(e) => setFixedFee(e.target.value)}
+            />
           </Field>
         </div>
 
         <Field label="Бюджет" hint="согласованный с заказчиком предел">
-          <input className={inputClass} value={budget} onChange={(e) => setBudget(e.target.value)} />
+          <input
+            className={inputClass}
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+          />
         </Field>
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Начало">
-            <input type="date" className={inputClass} value={startsOn} onChange={(e) => setStartsOn(e.target.value)} />
+            <input
+              type="date"
+              className={inputClass}
+              value={startsOn}
+              onChange={(e) => setStartsOn(e.target.value)}
+            />
           </Field>
           <Field label="Срок">
-            <input type="date" className={inputClass} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} />
+            <input
+              type="date"
+              className={inputClass}
+              min={startsOn || undefined}
+              value={endsOn}
+              onChange={(e) => setEndsOn(e.target.value)}
+            />
           </Field>
         </div>
 
         <Field label="Заметка">
-          <textarea className={inputClass} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea
+            className={inputClass}
+            rows={2}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
         </Field>
 
+        <FormError />
         <div className={actionsRow}>
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
@@ -261,24 +353,80 @@ export function ProjectForm({
           </button>
         </div>
       </form>
+      {newClient && (
+        <ClientForm
+          initial={null}
+          onClose={() => {
+            setNewClient(false);
+            const id = useCatalog.getState().clientId;
+            if (id && !clientOptions.some((row) => row.id === id)) setClient(id);
+          }}
+        />
+      )}
     </Modal>
   );
 }
 
 export function TaskForm({
-  projectId,
+  projectId: defaultProject,
   initial,
+  defaultStatus = 'todo',
+  defaultTag,
+  allowProjectChoice = false,
+  onSaved,
   onClose
 }: {
-  projectId: string;
+  projectId: string | null;
+  defaultStatus?: TaskStatus;
+  defaultTag?: string | null;
+  allowProjectChoice?: boolean;
+  onSaved?: (input: {
+    status: TaskStatus;
+    projectId: string;
+    tagIds?: string[];
+    isBillable: boolean;
+    title: string;
+  }) => void;
   initial: TaskRow | null;
   onClose: () => void;
 }): ReactElement {
+  const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
+  const [projectId, setProjectId] = useState(defaultProject ?? '');
+  const [tagPending, setTagPending] = useState(false);
+  const [newProject, setNewProject] = useState(false);
+  const [projectError, setProjectError] = useState('');
+  const [tagIds, setTagIds] = useState<string[] | undefined>(() => {
+    if (initial === null) return defaultTag ? [defaultTag] : [];
+    if ('tags' in initial && Array.isArray(initial.tags))
+      return initial.tags.map((t: { id: string }) => t.id);
+    return undefined;
+  });
+  const chooseProject = initial === null && allowProjectChoice;
+  useEffect(() => {
+    if (!chooseProject || newProject) return;
+    let active = true;
+    void api()
+      .projects.listAll()
+      .then((rows) => {
+        if (!active) return;
+        setProjects(rows);
+        setProjectError('');
+        setProjectId((id) =>
+          rows.some((row) => row.id === id) ? id : rows.length === 1 ? rows[0]!.id : ''
+        );
+      })
+      .catch(() => {
+        if (active) setProjectError('Не удалось получить проекты. Откройте форму ещё раз.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [chooseProject, newProject]);
   const saveTask = useCatalog((state) => state.saveTask);
   const busy = useCatalog((state) => state.busy);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
-  const [status, setStatus] = useState<TaskStatus>(initial?.status ?? 'todo');
+  const [status, setStatus] = useState<TaskStatus>(initial?.status ?? defaultStatus);
   const [priority, setPriority] = useState<TaskPriority>(initial?.priority ?? 'normal');
   const [isBillable, setIsBillable] = useState(initial === null ? true : initial.isBillable === 1);
   const [estimate, setEstimate] = useState(
@@ -295,10 +443,12 @@ export function TaskForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || tagPending) return;
           void save(
             () =>
               saveTask(initial?.id ?? null, {
                 projectId,
+                tagIds,
                 title,
                 description,
                 status,
@@ -309,14 +459,57 @@ export function TaskForm({
                 plannedFrom: plannedFrom || null,
                 plannedTo: plannedTo || null
               }),
-            onClose
+            () => {
+              onSaved?.({ status, projectId, tagIds, isBillable, title });
+              onClose();
+            }
           );
         }}
       >
         <Field label="Название">
-          <input className={inputClass} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+          <input
+            required
+            placeholder="Что нужно сделать?"
+            className={inputClass}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            autoFocus
+          />
         </Field>
 
+        {chooseProject && (
+          <div className="mb-3">
+            <Field label="Проект">
+              <select
+                required
+                value={projectId}
+                className={inputClass}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                <option value="">
+                  {projects.length ? 'Выберите проект' : 'Сначала создайте проект'}
+                </option>
+                {projects.map((row) => (
+                  <option value={row.id} key={row.id}>
+                    {row.clientName} · {row.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {projectError && (
+              <p role="alert" className="text-sm text-danger">
+                {projectError}
+              </p>
+            )}
+            <button
+              type="button"
+              className="text-sm text-accent"
+              onClick={() => setNewProject(true)}
+            >
+              + Создать проект
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Статус">
             <select
@@ -346,45 +539,61 @@ export function TaskForm({
           </Field>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Оценка, минут">
-            <input
-              type="number"
-              min={0}
-              className={inputClass}
-              value={estimate}
-              onChange={(e) => setEstimate(e.target.value)}
-            />
-          </Field>
-          <Field label="Фиксированная цена" hint="не зависит от затраченного времени">
-            <input className={inputClass} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} />
-          </Field>
-        </div>
+        <details className="task-details" open={initial !== null}>
+          <summary>Оценка, стоимость и даты плана</summary>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Оценка, минут">
+              <input
+                type="number"
+                min={0}
+                className={inputClass}
+                value={estimate}
+                onChange={(e) => setEstimate(e.target.value)}
+              />
+            </Field>
+            <Field label="Фиксированная цена" hint="не зависит от затраченного времени">
+              <input
+                className={inputClass}
+                value={fixedPrice}
+                onChange={(e) => setFixedPrice(e.target.value)}
+              />
+            </Field>
+          </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="План с" hint="для диаграммы Ганта">
-            <input
-              type="date"
-              className={inputClass}
-              value={plannedFrom}
-              onChange={(e) => setPlannedFrom(e.target.value)}
-            />
-          </Field>
-          <Field label="План по">
-            <input
-              type="date"
-              className={inputClass}
-              value={plannedTo}
-              onChange={(e) => setPlannedTo(e.target.value)}
-            />
-          </Field>
-        </div>
-
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="План с" hint="заполните обе даты или оставьте их пустыми">
+              <input
+                type="date"
+                className={inputClass}
+                required={!!plannedTo}
+                value={plannedFrom}
+                onChange={(e) => setPlannedFrom(e.target.value)}
+              />
+            </Field>
+            <Field label="План по">
+              <input
+                type="date"
+                className={inputClass}
+                required={!!plannedFrom}
+                min={plannedFrom || undefined}
+                value={plannedTo}
+                onChange={(e) => setPlannedTo(e.target.value)}
+              />
+            </Field>
+          </div>
+        </details>
         <label className="mb-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={isBillable} onChange={(e) => setIsBillable(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={isBillable}
+            onChange={(e) => setIsBillable(e.target.checked)}
+          />
           Оплачиваемая работа
         </label>
 
+        {tagIds !== undefined && (
+          <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
+        )}
         <Field label="Описание">
           <textarea
             className={inputClass}
@@ -394,15 +603,27 @@ export function TaskForm({
           />
         </Field>
 
+        <FormError />
         <div className={actionsRow}>
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy}>
+          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
             Сохранить
           </button>
         </div>
       </form>
+      {newProject && (
+        <ProjectForm
+          initial={null}
+          clientId={null}
+          onClose={() => {
+            setNewProject(false);
+            const id = useCatalog.getState().projectId;
+            if (id && !projects.some((row) => row.id === id)) setProjectId(id);
+          }}
+        />
+      )}
     </Modal>
   );
 }
