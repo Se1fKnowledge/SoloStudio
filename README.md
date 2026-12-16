@@ -159,6 +159,7 @@ npm run dev     # запуск в режиме разработки
 | `npm run typecheck` | проверка типов в главном процессе и в интерфейсе |
 | `npm run lint` | ESLint |
 | `npm run format` | форматирование Prettier |
+| `npm run verify` | линтер, тесты календаря и сумм, проверка типов, распакованная сборка и самопроверка приложения (нужен Bash) |
 | `npm run build` | проверка типов + сборка в `out/` |
 | `npm run pack:dir` | распакованная сборка в `release/` (быстро, без установщика) |
 | `npm run test:dates` | проверки календаря, часовых поясов и сумм по валютам на Node.js 22.6+ |
@@ -212,29 +213,38 @@ docs/               отчёт и материалы лабораторной р
 | `SelfKnowledge` | Малегин Д. А. |
 | `Tsurara` | Ульянов И. Г. |
 
-Начало работы на своей машине:
+Склонируйте репозиторий и перейдите в его папку. В примере используется ветка
+`SelfKnowledge`. Подставьте имя своей ветки из таблицы.
 
 ```bash
 git clone https://github.com/Se1fKnowledge/SoloStudio.git
-```
-
-```bash
+cd SoloStudio
 git switch SelfKnowledge
-```
-
-```bash
 npm run setup
 ```
 
-Каждому нужно один раз представиться гиту, иначе коммиты уйдут под чужим именем:
+Перед первым коммитом проверьте имя и почту автора в этой папке.
 
 ```bash
-git config --global user.name "Имя Фамилия"
+git config user.name
+git config user.email
 ```
 
-Обычный цикл работы: `git add -A`, `git commit -m "что сделано"`, `git push`.
-Влить свою ветку в `main` — через pull request на GitHub: тогда перед слиянием
-отработает сборка на Windows, macOS и Linux.
+Если данные отсутствуют или указаны неверно, задайте их только для этого репозитория.
+Используйте адрес, привязанный к вашему аккаунту GitHub.
+
+```bash
+git config --local user.name "Имя Фамилия"
+git config --local user.email "name@example.com"
+```
+
+Отправьте коммиты в свою ветку и откройте pull request в `main`.
+Пуш в ветку и открытие pull request не запускают сборку. Перед слиянием
+проверьте изменения локально командой `npm run verify` (в Windows — из Git Bash).
+
+Для проверки на Windows, macOS и Linux откройте **Actions → Сборка → Run workflow**
+и выберите свою ветку. Автоматически [сборка](.github/workflows/build.yml)
+запускается при отправке тега `milestone-*`.
 
 Версии проекта помечены тегами: `legacy` — состояние прежнего прототипа,
 `milestone-0` — каркас Electron со сборкой под три системы.
