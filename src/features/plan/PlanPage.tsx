@@ -7,7 +7,7 @@ import {
 } from 'react';
 import { api } from '@/api';
 import { useToday } from '@/clock';
-import { addDays, shortDay, startOfDay, startOfWeek, weekdayShort } from '@shared/dates';
+import { addDays, daysBetween, shortDay, startOfWeek, weekdayShort } from '@shared/dates';
 import { formatMinutes } from '@shared/timer-math';
 import { smallButton } from '@shared/ui/Field';
 import { TASK_STATUS_RU, type PlanRow, type ProjectPickerRow } from '@shared/ipc-api';
@@ -41,11 +41,24 @@ const RANGES = [2, 4, 8];
  * сторон: «делаю это во вторник» — это один день, а не ноль.
  */
 export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
-  const { rows, filter, settings, from, busy, error, load, setFilter, setFrom, setWeeks, setPlan, dismissError } =
-    usePlan();
+  const {
+    rows,
+    filter,
+    settings,
+    from,
+    busy,
+    error,
+    load,
+    setFilter,
+    setFrom,
+    setWeeks,
+    setPlan,
+    dismissError
+  } = usePlan(lockedProjectId);
 
   const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<PlanRow | null>(null);
 
   const lanes = useRef(new Map<string, HTMLDivElement>());
@@ -72,20 +85,12 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
   const dayWidth = Math.max(MIN_DAY_WIDTH, Math.floor((available - NAME_WIDTH) / days.length) || 0);
 
   useEffect(() => {
-    // Внутри карточки проекта показываем только его задачи, и выбор проекта
-    // там ни к чему: он уже сделан. Фильтр ставим до загрузки, иначе первый
-    // ответ пришёл бы со всеми проектами и экран моргнул бы чужими строками.
-    void (async () => {
-      if (lockedProjectId !== undefined) await setFilter({ projectId: lockedProjectId });
-      await load();
-    })();
+    void load();
     void api()
       .projects.listAll()
       .then(setProjects)
       .catch(() => setProjects([]));
-    // Один раз при появлении экрана: дальше список обновляют сами операции.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   /** Какой день шкалы под указателем. */
   function dayAt(taskId: string, clientX: number): string {
@@ -163,6 +168,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
       className="flex min-h-0 flex-1 flex-col gap-4"
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={() => setDrag(null)}
     >
       {error !== null && (
         <div className="flex items-start gap-3 rounded-app border border-line bg-danger/10 px-4 py-3 text-sm">
@@ -176,6 +182,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
       <div className="flex flex-wrap items-center gap-3">
         {lockedProjectId === undefined && (
           <select
+            aria-label="Проект на плане"
             className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
             value={filter.projectId ?? ''}
             onChange={(event) =>
@@ -200,6 +207,9 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
           показывать готовые
         </label>
 
+        <button className="task-primary" onClick={() => setAdding(true)}>
+          Новая задача
+        </button>
         <div className="ml-auto flex items-center gap-2">
           <button className={smallButton} onClick={() => setFrom(addDays(from, -7))}>
             ← неделя
@@ -274,7 +284,13 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                   <div className="sticky left-0 z-20 w-56 shrink-0 border-r border-line bg-surface px-3 py-2">
                     <div className="flex items-center gap-1.5">
                       <TagDots tags={row.tags} />
-                      <span className="min-w-0 flex-1 truncate text-sm">{row.title}</span>
+                      <button
+                        className="min-w-0 flex-1 truncate text-left text-sm hover:text-accent"
+                        title={row.title}
+                        onClick={() => setEditing(row)}
+                      >
+                        {row.title}
+                      </button>
                     </div>
                     <div className="text-[11px] text-ink-3">
                       {TASK_STATUS_RU[row.status]}
@@ -323,7 +339,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                       onGrab={(event, edge) => {
                         event.stopPropagation();
                         if (event.button !== 0) return;
-                        event.currentTarget.setPointerCapture(event.pointerId);
+                        lanes.current.get(row.id)?.setPointerCapture(event.pointerId);
                         const planFrom = row.plannedFrom ?? from;
                         const planTo = row.plannedTo ?? from;
                         setDrag(
@@ -362,11 +378,31 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
       </section>
 
       <p className="text-xs text-ink-3">
-        Проведите указателем по строке задачи, чтобы поставить её на дни; готовую полоску можно
-        двигать и растягивать за края. Этот таймлайн независим от учёта времени: он показывает, что
-        вы собираетесь делать, а не что уже сделано.
+        Выделите дни в строке задачи. Перетащите полосу, чтобы сдвинуть план, или потяните за край,
+        чтобы изменить срок.
       </p>
 
+      {adding && (
+        <TaskForm
+          projectId={filter.projectId}
+          allowProjectChoice={!lockedProjectId}
+          initial={null}
+          onSaved={(saved) => {
+            void setFilter({
+              projectId: filter.projectId ? saved.projectId : null,
+              includeDone: filter.includeDone || saved.status === 'done'
+            });
+          }}
+          onClose={() => {
+            setAdding(false);
+            void load();
+            void api()
+              .projects.listAll()
+              .then(setProjects)
+              .catch(() => undefined);
+          }}
+        />
+      )}
       {editing !== null && (
         <TaskForm
           projectId={editing.projectId}
@@ -384,7 +420,15 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
 }
 
 type Drag =
-  | { kind: 'create'; row: PlanRow; from: string; to: string; originX: number; originY: number; moved: number }
+  | {
+      kind: 'create';
+      row: PlanRow;
+      from: string;
+      to: string;
+      originX: number;
+      originY: number;
+      moved: number;
+    }
   | {
       kind: 'move';
       row: PlanRow;
@@ -456,9 +500,7 @@ function Bar({
       onPointerDown={(event) => onGrab(event, null)}
       title={`${planFrom} — ${planTo}`}
       className={`absolute top-1/2 flex h-6 -translate-y-1/2 cursor-grab items-center gap-1 rounded-md border px-1.5 text-[11px] ${
-        row.status === 'done'
-          ? 'border-ok/50 bg-ok/15 text-ink-2'
-          : 'border-accent/50 bg-accent/15'
+        row.status === 'done' ? 'border-ok/50 bg-ok/15 text-ink-2' : 'border-accent/50 bg-accent/15'
       } ${cutStart ? 'rounded-l-none' : ''} ${cutEnd ? 'rounded-r-none' : ''}`}
       style={{
         left: startIndex * dayWidth + 2,
@@ -498,13 +540,8 @@ function Bar({
 }
 
 function isWeekend(day: string): boolean {
-  const weekday = new Date(startOfDay(day)).getDay();
+  const weekday = new Date(day).getUTCDay();
   return weekday === 0 || weekday === 6;
-}
-
-/** Сколько дней от одной даты до другой; отрицательное — назад. */
-function daysBetween(from: string, to: string): number {
-  return Math.round((startOfDay(to) - startOfDay(from)) / (24 * 60 * 60 * 1000));
 }
 
 function order(a: string, b: string): [string, string] {
