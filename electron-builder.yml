@@ -1,5 +1,5 @@
-appId: ru.solostudio.desktop
-productName: SoloStudio
+appId: ru.solostudio.desktop.preview
+productName: SoloStudio Preview
 copyright: SoloStudio, MIT License
 
 directories:
