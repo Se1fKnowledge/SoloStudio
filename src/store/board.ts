@@ -1,4 +1,5 @@
-import { create } from 'zustand';
+import { createStore, useStore } from 'zustand';
+import { useMemo } from 'react';
 import { api } from '@/api';
 import type { BoardCard, BoardFilter, TaskStatus } from '@shared/ipc-api';
 
@@ -32,54 +33,72 @@ function message(cause: unknown): string {
   return String(cause);
 }
 
-export const useBoard = create<BoardStoreState>((set, get) => {
-  async function guard(action: () => Promise<void>): Promise<void> {
-    set({ busy: true, error: null });
-    try {
-      await action();
-    } catch (cause) {
-      set({ error: message(cause) });
-    } finally {
-      set({ busy: false });
+// Проектная вкладка не меняет фильтры и результаты общей страницы.
+function createBoard(projectId: string | null) {
+  return createStore<BoardStoreState>((set, get) => {
+    let request = 0;
+    async function guard(action: () => Promise<void>): Promise<void> {
+      set({ busy: true, error: null });
+      try {
+        await action();
+      } catch (cause) {
+        set({ error: message(cause) });
+      } finally {
+        set({ busy: false });
+      }
     }
-  }
 
-  async function reload(): Promise<void> {
-    set({ cards: await api().board.list(get().filter) });
-  }
+    async function reload(): Promise<void> {
+      const version = ++request;
+      const cards = await api().board.list({
+        projectId: get().filter.projectId,
+        tagId: null,
+        billableOnly: false
+      });
+      if (version === request) set({ cards });
+    }
 
-  return {
-    cards: [],
-    filter: { projectId: null, tagId: null, billableOnly: false },
-    busy: false,
-    error: null,
+    return {
+      cards: [],
+      filter: { projectId, tagId: null, billableOnly: false },
+      busy: false,
+      error: null,
 
-    load: () => guard(reload),
+      load: () => guard(reload),
 
-    setFilter: (patch) =>
-      guard(async () => {
-        set({ filter: { ...get().filter, ...patch } });
-        await reload();
-      }),
+      setFilter: (patch) =>
+        guard(async () => {
+          set({ filter: { ...get().filter, ...patch } });
+          if ('projectId' in patch) await reload();
+        }),
 
-    move: (id, status, index) =>
-      guard(async () => {
-        await api().board.move(id, status, index);
-        await reload();
-      }),
+      move: (id, status, index) =>
+        guard(async () => {
+          await api().board.move(id, status, index);
+          await reload();
+        }),
 
-    setBillable: (id, isBillable) =>
-      guard(async () => {
-        await api().board.setBillable(id, isBillable);
-        await reload();
-      }),
+      setBillable: (id, isBillable) =>
+        guard(async () => {
+          await api().board.setBillable(id, isBillable);
+          await reload();
+        }),
 
-    setTags: (id, tagIds) =>
-      guard(async () => {
-        await api().board.setTags(id, tagIds);
-        await reload();
-      }),
+      setTags: (id, tagIds) =>
+        guard(async () => {
+          await api().board.setTags(id, tagIds);
+          await reload();
+        }),
 
-    dismissError: () => set({ error: null })
-  };
-});
+      dismissError: () => set({ error: null })
+    };
+  });
+}
+const globalBoard = createBoard(null);
+export function useBoard(lockedProjectId?: string) {
+  const store = useMemo(
+    () => (lockedProjectId === undefined ? globalBoard : createBoard(lockedProjectId)),
+    [lockedProjectId]
+  );
+  return useStore(store);
+}
