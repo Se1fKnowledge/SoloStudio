@@ -1,3 +1,4 @@
+import { currentZone } from '@shared/dates';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { plainButton, smallButton } from '@shared/ui/Field';
@@ -191,8 +192,9 @@ export function BackupSection(): ReactElement {
       {pending !== null && (
         <div className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm">
           <p className="font-medium">
-            Копия от {new Date(pending.exportedAt).toLocaleString('ru-RU')}, версия{' '}
-            {pending.appVersion}
+            Копия от{' '}
+            {new Date(pending.exportedAt).toLocaleString('ru-RU', { timeZone: currentZone() })},
+            версия {pending.appVersion}
           </p>
           <p className="mt-1 text-xs text-ink-2">
             {Object.entries(TABLE_RU)
