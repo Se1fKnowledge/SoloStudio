@@ -23,12 +23,14 @@
  * Запуск: npm run pack:dir && npm run smoke:db
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const root = resolve(import.meta.dirname, '..');
 const releaseRoot = join(root, 'release');
+// Electron can resolve /var to /private/var on macOS. Match the physical profile path.
+const tempRoot = process.platform === 'darwin' ? realpathSync(tmpdir()) : tmpdir();
 
 // У стабильной и тестовой версий разные имена и папки профиля.
 // На Linux electron-builder берёт имя бинарника из name, на остальных ОС из productName.
@@ -210,25 +212,25 @@ if (native.foreign.length > 0) {
 }
 
 console.log('\n  Фаза 1: нативный модуль и доступ к SQLite');
-const dbDataDir = mkdtempSync(join(tmpdir(), 'solostudio-sqlite-'));
+const dbDataDir = mkdtempSync(join(tempRoot, 'solostudio-sqlite-'));
 cleanup.push(dbDataDir);
 const dbReport = runApp(
   executable,
   [
     `--user-data-dir=${dbDataDir}`,
-    `--smoke-db=${join(tmpdir(), `solostudio-smoke-${process.pid}.json`)}`
+    `--smoke-db=${join(tempRoot, `solostudio-smoke-${process.pid}.json`)}`
   ],
-  join(tmpdir(), `solostudio-smoke-${process.pid}.json`),
+  join(tempRoot, `solostudio-smoke-${process.pid}.json`),
   'фаза 1'
 );
 printReport(dbReport);
 
 console.log('\n  Фаза 2: сценарий DoD для M1 — данные переживают перезапуск');
-const userDataDir = mkdtempSync(join(tmpdir(), 'solostudio-userdata-'));
+const userDataDir = mkdtempSync(join(tempRoot, 'solostudio-userdata-'));
 cleanup.push(userDataDir);
 
-const writeReportPath = join(tmpdir(), `solostudio-catalog-write-${process.pid}.json`);
-const readReportPath = join(tmpdir(), `solostudio-catalog-read-${process.pid}.json`);
+const writeReportPath = join(tempRoot, `solostudio-catalog-write-${process.pid}.json`);
+const readReportPath = join(tempRoot, `solostudio-catalog-read-${process.pid}.json`);
 
 console.log('    запуск 1 — создаю клиента, проект и задачу');
 const written = runApp(
@@ -291,11 +293,11 @@ if (
 console.log('\n  Фаза 3: сценарий DoD для M2 — таймер переживает перезапуск');
 // Своя папка данных: фаза 2 оставила там клиента, а этой проверке нужен
 // ровно один свой, чтобы сверять названия в списке отрезков.
-const timerDataDir = mkdtempSync(join(tmpdir(), 'solostudio-timer-'));
+const timerDataDir = mkdtempSync(join(tempRoot, 'solostudio-timer-'));
 cleanup.push(timerDataDir);
 
-const startReportPath = join(tmpdir(), `solostudio-timer-start-${process.pid}.json`);
-const recoverReportPath = join(tmpdir(), `solostudio-timer-recover-${process.pid}.json`);
+const startReportPath = join(tempRoot, `solostudio-timer-start-${process.pid}.json`);
+const recoverReportPath = join(tempRoot, `solostudio-timer-recover-${process.pid}.json`);
 
 console.log('    запуск 1 — запускаю таймер, проверяю БП3 и автопаузу, выхожу не остановив');
 const startedReport = runApp(
@@ -330,9 +332,9 @@ if (recovered.minutes !== 85) {
 }
 
 console.log('\n  Фаза 4: окно отрисовывается без ошибок');
-const rendererDataDir = mkdtempSync(join(tmpdir(), 'solostudio-renderer-'));
+const rendererDataDir = mkdtempSync(join(tempRoot, 'solostudio-renderer-'));
 cleanup.push(rendererDataDir);
-const rendererReportPath = join(tmpdir(), `solostudio-renderer-${process.pid}.json`);
+const rendererReportPath = join(tempRoot, `solostudio-renderer-${process.pid}.json`);
 
 const renderer = runApp(
   executable,
