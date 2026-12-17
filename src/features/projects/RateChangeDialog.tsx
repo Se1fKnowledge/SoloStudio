@@ -150,6 +150,11 @@ export function RateChangeDialog({
                   : ` (${difference > 0 ? '+' : '−'}${formatMinor(Math.abs(difference), preview.currency)})`}
               </span>
             </p>
+            {preview.skippedFixed > 0 && (
+              <p className="mt-2 text-xs text-ink-3">
+                Отрезки с фиксированной ценой задачи исключены из пересчёта ({preview.skippedFixed}).
+              </p>
+            )}
             {(preview.skippedInvoiced > 0 || preview.skippedManual > 0) && (
               <p className="mt-2 text-xs text-ink-3">
                 Не трогаем:

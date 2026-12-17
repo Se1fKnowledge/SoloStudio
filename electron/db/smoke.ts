@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase, rawConnection } from '.';
+import { fixedPriceChecks } from './fixed-price.smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -728,7 +729,7 @@ export async function runCatalogSmokeTest(
         priority: 'high',
         isBillable: true,
         estimateMinutes: 480,
-        fixedPrice: '5000',
+        fixedPrice: '',
         plannedFrom: null,
         plannedTo: null
       });
@@ -766,7 +767,7 @@ export async function runCatalogSmokeTest(
         priority: 'normal',
         isBillable: true,
         estimateMinutes: null,
-        fixedPrice: '',
+        fixedPrice: '5000',
         plannedFrom: null,
         plannedTo: null
       });
@@ -843,11 +844,12 @@ export async function runCatalogSmokeTest(
       // Проверяем, что суммы легли целыми копейками, а не как есть строкой.
       report.rateMinorPerHour = project.rateMinorPerHour;
       report.fixedFeeMinor = project.fixedFeeMinor;
-      report.taskFixedPriceMinor = task.fixedPriceMinor;
+      report.taskFixedPriceMinor = third.fixedPriceMinor;
       report.ok =
         project.rateMinorPerHour === 250000 &&
         project.fixedFeeMinor === 3000000 &&
-        task.fixedPriceMinor === 500000 &&
+        task.fixedPriceMinor === null &&
+        third.fixedPriceMinor === 500000 &&
         // Смена тарифа (БП1) и отказы неверного плана (БТ1.13).
         rateChange.ok === true &&
         finance.ok === true &&
@@ -1662,11 +1664,16 @@ export async function runRendererSmokeTest(
           await save();
           await wait(() => document.querySelector('.task-row')?.innerText.includes('Согласовать структуру сайта'), 'задача в списке');
           await click('Доска');
-          const add = async (status, title) => {
+          const add = async (status, title, fixedPrice) => {
             const button = await wait(() => document.querySelector('[data-status="' + status + '"] header button'), status);
             button.click();
             await enterTitle(title);
             await wait(() => !modal()?.querySelector('select[required]') || modal().querySelector('select[required]').value, 'выбор проекта');
+            if (fixedPrice) {
+              modal().querySelector('details summary').click();
+              enter(modal().querySelector('input[inputmode="decimal"]'), fixedPrice);
+              await sleep();
+            }
             await save();
             await wait(() => document.querySelector('[data-status="' + status + '"]')?.innerText.includes(title), title);
           };
@@ -1676,10 +1683,12 @@ export async function runRendererSmokeTest(
           project.click();
           const projectNav = await wait(() => document.querySelector('main nav'), 'меню проекта');
           await click('Доска', projectNav);
-          await add('review', 'Проверить мобильную версию');
+          await add('review', 'Проверить мобильную версию', '5000');
+          await wait(() => document.querySelector('[data-status="review"] .task-card')?.innerText.includes('5 000,00 ₽'), 'цена на канбане проекта');
           await click('Задачи', nav);
           const filter = await wait(() => document.querySelector('[aria-label="Фильтр по проекту"]'), 'общая доска');
           if (filter.value !== '') throw new Error('Проект изменил общий фильтр');
+          await wait(() => document.querySelector('[data-status="review"] .task-card')?.innerText.includes('5 000,00 ₽'), 'цена на общем канбане');
           await add('done', 'Собрать материалы');
           const rows = await window.solostudio.board.list({projectId:null,tagId:null,billableOnly:false});
           if (rows.length !== 4 || new Set(rows.map(r => r.status)).size !== 4 ||
@@ -1697,7 +1706,11 @@ export async function runRendererSmokeTest(
           await click('Время', nav);
           await click('Внести время вручную');
           const target = await wait(() => [...modal().querySelectorAll('option')].find(o => o.textContent === 'Подготовить макет главной'), 'задача в таймере');
+          const fixedTarget = [...modal().querySelectorAll('option')].find(o => o.textContent === 'Проверить мобильную версию');
+          enter(modal().querySelector('select'), fixedTarget.value);
+          await wait(() => modal().innerText.includes('5 000,00 ₽ за задачу') && !modal().innerText.includes('Стоимость'), 'фиксированная цена при вводе времени');
           enter(modal().querySelector('select'), target.value);
+          await wait(() => modal().innerText.includes('Стоимость'), 'возврат к почасовому вводу');
           enter(modal().querySelector('[placeholder="1:30"]'), '1:30');
           const textFields = modal().querySelectorAll('input:not([type]):not([placeholder]):not([aria-label])');
           enter(textFields[0], 'Первый вариант макета');
@@ -1711,6 +1724,7 @@ export async function runRendererSmokeTest(
           return { manualTime:true, report:true, list:true, nestedCreation:true, tags:true, allColumns:true, projectScope:true, timeZone:true, wip:true };
         })()`
       );
+      report.fixedPrice = fixedPriceChecks();
     }
 
 

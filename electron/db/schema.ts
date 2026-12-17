@@ -146,6 +146,8 @@ export const tasks = sqliteTable(
     estimateMinutes: integer('estimate_minutes'),
     /** Фиксированная цена за задачу: «правка стоит 5 000» независимо от времени. */
     fixedPriceMinor: integer('fixed_price_minor'),
+    /** Последний переход в «Готово». У старых задач дата может быть неизвестна. */
+    completedAt: integer('completed_at'),
     /**
      * Даты на диаграмме Ганта. БТ1.13 подчёркивает, что этот таймлайн
      * независим: он нужен для прикидки «что и в какой день делать» и не

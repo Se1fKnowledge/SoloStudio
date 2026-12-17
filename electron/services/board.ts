@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
+import { taskStatusFields } from './catalog';
 import { clients, projects, taskTags, tasks, workSessions } from '../db/schema';
 import { tagsByTask } from './tags';
 import type { BoardCard, BoardFilter, TaskRow, TaskStatus } from '../../src/shared/ipc-api';
@@ -95,7 +96,7 @@ export function moveTask(id: string, status: TaskStatus, index: number): void {
     if (!task) throw new Error('Задача не найдена');
 
     const from = task.status;
-    tx.update(tasks).set({ status }).where(eq(tasks.id, id)).run();
+    tx.update(tasks).set(taskStatusFields(status, task)).where(eq(tasks.id, id)).run();
 
     renumber(tx, task.projectId, status, id, index);
     if (from !== status) renumber(tx, task.projectId, from, null, -1);

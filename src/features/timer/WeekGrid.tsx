@@ -558,7 +558,9 @@ function Block({
       {height >= 52 && (
         <span className="block truncate text-ink-3">
           {formatMinutes(session.minutes)}
-          {session.isBillable === 1 && ` · ${formatMinor(session.amountMinor, session.currency)}`}
+          {session.isBillable === 1 && (session.rateSource === 'fixed'
+            ? ' · фикс. цена за задачу'
+            : ` · ${formatMinor(session.amountMinor, session.currency)}`)}
           {session.isBillable === 0 && ' · не оплачивается'}
         </span>
       )}

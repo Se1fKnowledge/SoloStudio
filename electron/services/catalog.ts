@@ -13,6 +13,7 @@ import type {
   TaskInput,
   ProjectPickerRow,
   TaskPickerRow,
+  TaskStatus,
   TaskRow
 } from '../../src/shared/ipc-api';
 
@@ -215,7 +216,13 @@ function writeTags(tx: ReturnType<typeof openDatabase>, id: string, ids?: string
   for (const tagId of new Set(ids)) tx.insert(taskTags).values({ taskId: id, tagId }).run();
 }
 
-function taskFields(input: TaskInput, currencyCode: string) {
+/** Сортировка внутри «Готово» и правка текста не меняют период начисления. */
+export function taskStatusFields(status: TaskStatus, previous?: TaskRow) {
+  if (status !== 'done') return { status, completedAt: null };
+  return { status, completedAt: previous?.status === 'done' ? previous.completedAt : Date.now() };
+}
+
+function taskFields(input: TaskInput, currencyCode: string, previous?: TaskRow) {
   if (Boolean(input.plannedFrom) !== Boolean(input.plannedTo))
     throw new Error('Укажите обе даты плана или оставьте обе пустыми');
   if (input.plannedFrom && input.plannedTo && input.plannedFrom > input.plannedTo) {
@@ -224,14 +231,14 @@ function taskFields(input: TaskInput, currencyCode: string) {
   return {
     title: requireText(input.title, 'название задачи'),
     description: input.description.trim(),
-    status: input.status,
+    ...taskStatusFields(input.status, previous),
     priority: input.priority,
     isBillable: input.isBillable ? 1 : 0,
     estimateMinutes:
       input.estimateMinutes === null || Number.isNaN(input.estimateMinutes)
         ? null
         : Math.max(0, Math.trunc(input.estimateMinutes)),
-    fixedPriceMinor: parseMinor(input.fixedPrice, currencyCode),
+    fixedPriceMinor: parseMinor(input.fixedPrice.trim(), currencyCode),
     plannedFrom: normaliseDate(input.plannedFrom),
     plannedTo: normaliseDate(input.plannedTo)
   };
@@ -266,9 +273,10 @@ export function createTask(input: TaskInput): TaskRow {
 export function updateTask(id: string, input: TaskInput): TaskRow {
   const db = openDatabase();
   const project = getProject(input.projectId);
-  if (getTask(id).projectId !== project.id) throw new Error('У задачи другой проект');
+  const previous = getTask(id);
+  if (previous.projectId !== project.id) throw new Error('У задачи другой проект');
   db.transaction((tx) => {
-    tx.update(tasks).set(taskFields(input, project.currency)).where(eq(tasks.id, id)).run();
+    tx.update(tasks).set(taskFields(input, project.currency, previous)).where(eq(tasks.id, id)).run();
     writeTags(tx, id, input.tagIds);
   });
   return getTask(id);
@@ -323,6 +331,9 @@ export function listAllTasks(): TaskPickerRow[] {
     .select({
       id: tasks.id,
       title: tasks.title,
+      fixedPriceMinor: tasks.fixedPriceMinor,
+      currency: projects.currency,
+      isBillable: tasks.isBillable,
       projectId: tasks.projectId,
       projectName: projects.name,
       clientName: clients.name

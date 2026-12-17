@@ -3,10 +3,10 @@ import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, primaryButton } from '@shared/ui/Field';
 import { addDays, combineDayTime, dayKey, formatClock, formatMinutesOfDay } from '@shared/dates';
 import { formatMinutes, minutesFromMs } from '@shared/timer-math';
-import { toInputValue } from '@shared/money';
+import { formatMinor, toInputValue } from '@shared/money';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
-import { NO_TARGET, TargetPicker, type Target } from './TargetPicker';
+import { NO_TARGET, TargetPicker, useTimeTargets, type Target } from './TargetPicker';
 import { TagPicker } from '../tags/TagPicker';
 
 /**
@@ -14,9 +14,8 @@ import { TagPicker } from '../tags/TagPicker';
  *
  * Меняется всё, что перечислено в БТ2.8: задача или проект целиком, теги,
  * флаг оплачиваемости, описание, начало, окончание, длительность и стоимость.
- * Пустое поле стоимости означает «посчитать из времени и ставки» — так
- * соблюдается БП8: система считает сама, пока человек явно не переопределил
- * сумму, например для фиксированной оплаты.
+ * У почасовой работы пустая стоимость означает расчёт по ставке.
+ * У фиксированной цена задаётся только в задаче.
  *
  * Время указывается в пределах суток: день один, а начало и окончание —
  * обычные часы с минутами. Если окончание не позже начала, значит работа
@@ -46,6 +45,10 @@ export function SessionForm({
   const [target, setTarget] = useState<Target>(() =>
     initial === null ? NO_TARGET : { taskId: initial.taskId, projectId: initial.projectId }
   );
+  const { options, fixedTask } = useTimeTargets(target.taskId);
+  // При правке старого отрезка сохраняется его снимок, пока не сменили задачу.
+  const sameTask = initial !== null && initial.taskId === target.taskId;
+  const fixed = sameTask ? initial.rateSource === 'fixed' : fixedTask !== null;
   const [tagIds, setTagIds] = useState<string[]>(() =>
     initial === null ? [] : initial.tags.map((tag) => tag.id)
   );
@@ -94,7 +97,7 @@ export function SessionForm({
               note,
               startedAt: bounds.startedAt,
               endedAt: bounds.endedAt,
-              amount,
+              amount: fixed ? '' : amount,
               tagIds
             });
             // Закрываем только при успехе, иначе введённое пропало бы.
@@ -103,7 +106,7 @@ export function SessionForm({
         }}
       >
         <Field label="Задача или проект">
-          <TargetPicker value={target} onChange={setTarget} className={inputClass} />
+          <TargetPicker value={target} options={options} onChange={setTarget} className={inputClass} />
         </Field>
 
         <div className="grid grid-cols-4 gap-3">
@@ -186,22 +189,37 @@ export function SessionForm({
           <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
 
-        <Field label="Стоимость" hint="пусто — посчитать из времени и ставки">
-          <input
-            className={inputClass}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-        </Field>
+        {fixed ? (
+          <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2">
+            {fixedTask?.isBillable === 1 && (
+              <strong className="block text-ink">
+                {formatMinor(fixedTask.fixedPriceMinor, fixedTask.currency)} за задачу
+              </strong>
+            )}
+            {fixedTask?.isBillable === 0
+              ? 'Задача без оплаты. Сохранится только время.'
+              : 'Учитываем только время. Цена задачи начисляется один раз в статусе «Готово».'}
+          </p>
+        ) : (
+          <>
+            <Field label="Стоимость" hint="пусто — посчитать из времени и ставки">
+              <input
+                className={inputClass}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+            </Field>
 
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={isBillable}
-            onChange={(e) => setIsBillable(e.target.checked)}
-          />
-          Оплачиваемое время
-        </label>
+            <label className="mb-3 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={isBillable}
+                onChange={(e) => setIsBillable(e.target.checked)}
+              />
+              Оплачиваемое время
+            </label>
+          </>
+        )}
 
         {error !== null && <p className="mb-3 text-sm text-danger">{error}</p>}
 

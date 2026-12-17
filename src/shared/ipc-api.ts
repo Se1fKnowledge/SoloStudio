@@ -94,6 +94,7 @@ export interface TaskRow {
   isBillable: number;
   estimateMinutes: number | null;
   fixedPriceMinor: number | null;
+  completedAt: number | null;
   plannedFrom: string | null;
   plannedTo: string | null;
   boardOrder: number;
@@ -157,6 +158,9 @@ export interface ProjectPickerRow {
 export interface TaskPickerRow {
   id: string;
   title: string;
+  fixedPriceMinor: number | null;
+  currency: string;
+  isBillable: number;
   projectId: string;
   projectName: string;
   clientName: string;
@@ -469,9 +473,10 @@ export interface RateChangePreview {
   minutes: number;
   beforeMinor: number;
   afterMinor: number;
-  /** Отрезки, которые не трогаем: они в выданном отчёте или со своей суммой. */
+  /** Причины исключения из почасового пересчёта. */
   skippedInvoiced: number;
   skippedManual: number;
+  skippedFixed: number;
 }
 
 // ─────────────────────────────────────────────── сводки по клиентам и проектам
@@ -541,7 +546,12 @@ export interface ProjectDetail extends ProjectRow {
   clientName: string;
   minutes: number;
   totals: ReportTotal[];
-  tasks: (TaskRow & { minutes: number; totals: ReportTotal[]; tags: TagRow[] })[];
+  tasks: (TaskRow & {
+    minutes: number;
+    totals: ReportTotal[];
+    tags: TagRow[];
+    hasTimeCharges: boolean;
+  })[];
 }
 
 /** Доля в заработке — для круговой диаграммы. */
@@ -658,11 +668,9 @@ export interface SessionInput {
   tagIds: string[];
 }
 
-export interface ResolvedRate {
-  rateMinorPerHour: number | null;
-  source: 'project' | 'default' | 'none';
-  currency: string;
-}
+export type ResolvedRate =
+  | { source: 'fixed'; rateMinorPerHour: null; currency: string; isBillable: number }
+  | { source: 'project' | 'default' | 'none'; rateMinorPerHour: number | null; currency: string };
 
 export interface AppSettings {
   /** 'system' или идентификатор IANA. */

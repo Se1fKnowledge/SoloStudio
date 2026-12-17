@@ -2,7 +2,7 @@ import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, sessionTags, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { resolveRate } from './rates';
+import { sessionPricing } from './rates';
 import { replaceSessionTags, tagsBySession } from './tags';
 import { amountMinor, parseMinor } from '../../src/shared/money';
 import { elapsedMs, minutesFromMs } from '../../src/shared/timer-math';
@@ -108,7 +108,7 @@ export function listOpenSessions(): SessionView[] {
 /** Общая часть ручного ввода и правки: пересчёт минут и стоимости. */
 function computeAmounts(
   input: SessionInput,
-  rate: { rateMinorPerHour: number | null; source: string; currency: string },
+  rate: Pick<SessionRow, 'rateMinorPerHour' | 'rateSource' | 'currency'>,
   pausedMs = 0
 ): { minutes: number; amount: number; overridden: number } {
   const worked = elapsedMs(
@@ -122,11 +122,12 @@ function computeAmounts(
     throw new Error('Окончание должно быть хотя бы на минуту позже начала');
   }
 
+  // Ввод суммы за отрезок дублировал бы цену всей задачи.
+  if (rate.rateSource === 'fixed') return { minutes, amount: 0, overridden: 0 };
+
   const manual = parseMinor(input.amount, rate.currency);
   if (manual !== null) {
-    // БТ2.8 разрешает задать стоимость руками — например, когда работа
-    // оплачивается фиксированно. Факт правки фиксируется отдельным полем,
-    // чтобы в отчёте было видно, что сумма не вычислена.
+    // У почасовой работы пользователь может переопределить сумму (БТ2.8).
     return { minutes, amount: manual, overridden: 1 };
   }
 
@@ -176,7 +177,7 @@ export function createManualSession(input: SessionInput): SessionRow {
   }
 
   const projectId = resolveProjectId(input.taskId, input.projectId);
-  const rate = resolveRate(input.taskId, input.projectId);
+  const rate = sessionPricing(input);
   const computed = computeAmounts(input, rate);
   const now = Date.now();
 
@@ -191,13 +192,10 @@ export function createManualSession(input: SessionInput): SessionRow {
     pausedMs: 0,
     autoPauseReason: null,
     lastHeartbeatAt: null,
-    isBillable: input.isBillable ? 1 : 0,
+    ...rate,
     note: input.note.trim(),
-    rateMinorPerHour: rate.rateMinorPerHour,
-    rateSource: rate.source,
     amountMinor: computed.amount,
     isAmountOverridden: computed.overridden,
-    currency: rate.currency,
     // БП4 требует, чтобы ручной ввод было видно: в отчёте клиенту такие
     // отрезки честно помечаются как внесённые руками, а не засечённые.
     source: 'manual' as const,
@@ -247,10 +245,11 @@ export function updateSession(id: string, input: SessionInput): SessionRow {
   const rate = sameTarget
     ? {
         rateMinorPerHour: existing.rateMinorPerHour,
-        source: existing.rateSource ?? 'none',
+        rateSource: existing.rateSource,
+        isBillable: existing.rateSource === 'fixed' ? existing.isBillable : input.isBillable ? 1 : 0,
         currency: existing.currency
       }
-    : resolveRate(input.taskId, input.projectId);
+    : sessionPricing(input);
 
   // Правка заметки или перенос в сетке не превращают паузы в оплачиваемое время.
   const computed = computeAmounts(input, rate, existing.pausedMs);
@@ -264,13 +263,10 @@ export function updateSession(id: string, input: SessionInput): SessionRow {
         startedAt: input.startedAt,
         endedAt: input.endedAt,
         minutes: computed.minutes,
-        isBillable: input.isBillable ? 1 : 0,
+        ...rate,
         note: input.note.trim(),
-        rateMinorPerHour: rate.rateMinorPerHour,
-        rateSource: rate.source,
         amountMinor: computed.amount,
         isAmountOverridden: computed.overridden,
-        currency: rate.currency,
         // Правка задним числом не должна быть бесследной.
         isEdited: 1
       })

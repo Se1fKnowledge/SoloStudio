@@ -551,8 +551,9 @@ export function TaskForm({
                 onChange={(e) => setEstimate(e.target.value)}
               />
             </Field>
-            <Field label="Фиксированная цена" hint="не зависит от затраченного времени">
+            <Field label="Фиксированная цена" hint="Начисляется один раз в статусе «Готово». Для почасовой работы оставьте поле пустым.">
               <input
+                inputMode="decimal"
                 className={inputClass}
                 value={fixedPrice}
                 onChange={(e) => setFixedPrice(e.target.value)}

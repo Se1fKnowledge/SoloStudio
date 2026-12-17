@@ -2,7 +2,18 @@ import { eq } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projects, tasks } from '../db/schema';
 import { getSettings } from './settings';
-import type { ResolvedRate } from '../../src/shared/ipc-api';
+import type { ResolvedRate, SessionRow, StartTimerInput } from '../../src/shared/ipc-api';
+
+/** Одинаковый снимок для таймера, ручного ввода и смены привязки отрезка. */
+export function sessionPricing(input: StartTimerInput | SessionRow) {
+  const rate = resolveRate(input.taskId, input.projectId);
+  return {
+    rateMinorPerHour: rate.rateMinorPerHour,
+    rateSource: rate.source,
+    currency: rate.currency,
+    isBillable: rate.source === 'fixed' ? rate.isBillable : input.isBillable ? 1 : 0
+  };
+}
 
 /**
  * Какая ставка действует для задачи.
@@ -11,10 +22,8 @@ import type { ResolvedRate } from '../../src/shared/ipc-api';
  * Результат записывается в рабочую сессию СНИМКОМ (БП1): потом тариф можно
  * менять, и это не должно переписывать стоимость уже сделанной работы.
  *
- * Фиксированная цена задачи здесь намеренно не участвует. Она относится к
- * задаче целиком, а сессий по задаче может быть несколько — если подставлять
- * её в каждую, стоимость умножится на число заходов. Фиксированные суммы
- * сводятся на уровне проекта, это M6 и M7.
+ * Фиксированная цена относится к задаче целиком. В отрезке сохраняется
+ * только признак такого расчёта, а сумма попадает в сводку при завершении.
  */
 export function resolveRateForTask(taskId: string | null): ResolvedRate {
   return resolveRate(taskId, null);
@@ -66,6 +75,15 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
 
   const project = db.select().from(projects).where(eq(projects.id, task.projectId)).get();
   if (!project) throw new Error('Проект задачи не найден');
+
+  if (task.fixedPriceMinor !== null) {
+    return {
+      source: 'fixed',
+      rateMinorPerHour: null,
+      currency: project.currency,
+      isBillable: task.isBillable
+    };
+  }
 
   if (project.rateMinorPerHour !== null) {
     return {

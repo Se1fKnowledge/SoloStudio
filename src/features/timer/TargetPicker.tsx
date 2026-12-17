@@ -10,6 +10,24 @@ export interface Target {
 
 export const NO_TARGET: Target = { taskId: null, projectId: null };
 
+interface TargetOptions {
+  tasks: TaskPickerRow[];
+  projects: ProjectPickerRow[];
+}
+
+/** Форма использует цену из того же списка, из которого выбирается задача. */
+export function useTimeTargets(taskId: string | null) {
+  const [options, setOptions] = useState<TargetOptions>({ tasks: [], projects: [] });
+  useEffect(() => {
+    void Promise.all([api().tasks.listAll(), api().projects.listAll()])
+      .then(([tasks, projects]) => setOptions({ tasks, projects }))
+      .catch(() => setOptions({ tasks: [], projects: [] }));
+  }, []);
+
+  const task = options.tasks.find((row) => row.id === taskId);
+  return { options, fixedTask: task?.fixedPriceMinor != null ? task : null };
+}
+
 /**
  * Выбор задачи или проекта одним списком.
  *
@@ -19,28 +37,15 @@ export const NO_TARGET: Target = { taskId: null, projectId: null };
  */
 export function TargetPicker({
   value,
+  options: { tasks, projects },
   onChange,
   className
 }: {
   value: Target;
+  options: TargetOptions;
   onChange: (target: Target) => void;
   className: string;
 }): ReactElement {
-  const [tasks, setTasks] = useState<TaskPickerRow[]>([]);
-  const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
-
-  useEffect(() => {
-    void Promise.all([api().tasks.listAll(), api().projects.listAll()])
-      .then(([taskRows, projectRows]) => {
-        setTasks(taskRows);
-        setProjects(projectRows);
-      })
-      .catch(() => {
-        setTasks([]);
-        setProjects([]);
-      });
-  }, []);
-
   return (
     <select
       className={className}

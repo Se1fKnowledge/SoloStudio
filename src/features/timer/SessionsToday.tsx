@@ -122,9 +122,11 @@ export function SessionsToday(): ReactElement {
                 {session.endedAt === null ? '—' : formatMinutes(session.minutes)}
               </div>
               <div className="w-28 shrink-0 text-right font-mono text-sm">
-                {session.endedAt === null
-                  ? '—'
-                  : formatMinor(session.amountMinor, session.currency)}
+                {session.endedAt === null ? '—' : session.rateSource === 'fixed' ? (
+                  <span className="font-sans text-xs text-ink-2">
+                    {session.isBillable ? 'Цена за задачу' : 'Без оплаты'}
+                  </span>
+                ) : formatMinor(session.amountMinor, session.currency)}
               </div>
 
               {session.endedAt !== null && session.state !== 'invoiced' && (

@@ -485,7 +485,20 @@ function TaskTable({
             onClick={() => onOpen(task)}
             className="grid w-full grid-cols-[2.5fr_1fr_1fr_1fr_1fr] items-center gap-3 border-b border-line px-4 py-2 text-left last:border-b-0 hover:bg-surface-2"
           >
-            <span className="truncate text-sm">{task.title}</span>
+            <span className="min-w-0 text-sm">
+              <span className="block truncate">{task.title}</span>
+              {task.fixedPriceMinor !== null && task.hasTimeCharges && (
+                <span className="block text-xs text-warn">
+                  Сохранены начисления за время. Цена задачи отдельно не добавляется.
+                </span>
+              )}
+              {task.fixedPriceMinor !== null && !task.hasTimeCharges &&
+                task.status === 'done' && task.completedAt === null && (
+                  <span className="block text-xs text-warn">
+                    Дата завершения неизвестна. Цена не включена в итог.
+                  </span>
+                )}
+            </span>
             <span className="text-xs text-ink-2">{TASK_STATUS_RU[task.status]}</span>
             <span className="text-right font-mono text-sm text-ink-3">
               {task.estimateMinutes === null ? '—' : formatMinutes(task.estimateMinutes)}

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, isNotNull, lte } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { projectRates, projects, workSessions } from '../db/schema';
+import { projectRates, projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
 import { amountMinor, parseMinor } from '../../src/shared/money';
 import { endOfDay, startOfDay } from '../../src/shared/dates';
@@ -21,12 +21,13 @@ import type {
  * по себе — только по явному выбору, и всегда с предварительным показом
  * того, что изменится.
  *
- * Два вида отрезков не трогаются никогда:
+ * В пересчёт не попадают:
  *
  * - попавшие в выданный клиенту отчёт (`invoiced`): выданный документ
  *   разошёлся бы с базой;
  * - со стоимостью, заданной руками (`is_amount_overridden`): человек уже
- *   сказал, сколько это стоит, и пересчёт затёр бы его решение (БП8).
+ *   сказал, сколько это стоит, и пересчёт затёр бы его решение (БП8);
+ * - работа с фиксированной ценой, в том числе после изменения типа оплаты.
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -55,6 +56,7 @@ interface Affected {
   sessions: SessionRow[];
   skippedInvoiced: number;
   skippedManual: number;
+  skippedFixed: number;
 }
 
 function affectedSessions(input: RateChangeInput): Affected {
@@ -62,8 +64,9 @@ function affectedSessions(input: RateChangeInput): Affected {
   const span = bounds(input);
 
   const rows = db
-    .select()
+    .select({ session: workSessions, fixedPriceMinor: tasks.fixedPriceMinor })
     .from(workSessions)
+    .leftJoin(tasks, eq(workSessions.taskId, tasks.id))
     .where(
       and(
         eq(workSessions.projectId, input.projectId),
@@ -73,13 +76,14 @@ function affectedSessions(input: RateChangeInput): Affected {
       )
     )
     .orderBy(asc(workSessions.startedAt))
-    .all() as SessionRow[];
+    .all();
 
   const sessions: SessionRow[] = [];
   let skippedInvoiced = 0;
   let skippedManual = 0;
+  let skippedFixed = 0;
 
-  for (const row of rows) {
+  for (const { session: row, fixedPriceMinor } of rows) {
     if (row.state === 'invoiced') {
       skippedInvoiced += 1;
       continue;
@@ -88,10 +92,14 @@ function affectedSessions(input: RateChangeInput): Affected {
       skippedManual += 1;
       continue;
     }
+    if (row.rateSource === 'fixed' || fixedPriceMinor !== null) {
+      skippedFixed += 1;
+      continue;
+    }
     sessions.push(row);
   }
 
-  return { sessions, skippedInvoiced, skippedManual };
+  return { sessions, skippedInvoiced, skippedManual, skippedFixed };
 }
 
 function rateOf(input: RateChangeInput, currency: string): number {
@@ -127,7 +135,8 @@ export function previewRateChange(input: RateChangeInput): RateChangePreview {
     beforeMinor,
     afterMinor,
     skippedInvoiced: affected.skippedInvoiced,
-    skippedManual: affected.skippedManual
+    skippedManual: affected.skippedManual,
+    skippedFixed: affected.skippedFixed
   };
 }
 

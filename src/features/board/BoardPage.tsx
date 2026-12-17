@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { api } from '@/api';
 import { formatMinutes } from '@shared/timer-math';
+import { formatMinor } from '@shared/money';
 import { smallButton } from '@shared/ui/Field';
 import {
   TASK_PRIORITY_RU,
@@ -330,7 +331,11 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
                         {card.clientName} · {card.projectName}
                       </span>
                       <span>{TASK_PRIORITY_RU[card.priority]}</span>
-                      <span>{card.isBillable ? 'Оплачивается' : 'Без оплаты'}</span>
+                      <span>
+                        {card.fixedPriceMinor !== null && card.isBillable
+                          ? formatMinor(card.fixedPriceMinor, card.currency)
+                          : card.isBillable ? 'Оплачивается' : 'Без оплаты'}
+                      </span>
                       <span className="text-right">
                         {formatMinutes(card.loggedMinutes)}
                         {card.estimateMinutes !== null &&
@@ -480,6 +485,14 @@ function Card({
         </div>
       )}
       <footer>
+        {card.fixedPriceMinor !== null && (
+          <span
+            className="font-medium tabular-nums text-ink"
+            title="Фиксированная цена за задачу"
+          >
+            {formatMinor(card.fixedPriceMinor, card.currency)}
+          </span>
+        )}
         {card.priority !== 'normal' && (
           <span className={card.priority === 'high' ? 'text-warn' : ''}>
             {TASK_PRIORITY_RU[card.priority]}

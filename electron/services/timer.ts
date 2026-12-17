@@ -2,7 +2,7 @@ import { eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { resolveRate } from './rates';
+import { sessionPricing } from './rates';
 import { amountMinor } from '../../src/shared/money';
 import { elapsedMs, minutesFromMs } from '../../src/shared/timer-math';
 import type { SessionRow, StartTimerInput } from '../../src/shared/ipc-api';
@@ -73,8 +73,6 @@ export function startTimer(input: StartTimerInput): SessionRow {
     projectId = project.id;
   }
 
-  const rate = resolveRate(input.taskId, input.projectId);
-
   const row = {
     id: newId('ses'),
     taskId: input.taskId,
@@ -86,13 +84,10 @@ export function startTimer(input: StartTimerInput): SessionRow {
     pausedMs: 0,
     autoPauseReason: null,
     lastHeartbeatAt: now,
-    isBillable: input.isBillable ? 1 : 0,
+    ...sessionPricing(input),
     note: input.note.trim(),
-    rateMinorPerHour: rate.rateMinorPerHour,
-    rateSource: rate.source,
     amountMinor: 0,
     isAmountOverridden: 0,
-    currency: rate.currency,
     source: 'timer' as const,
     state: 'draft' as const,
     isEdited: 0,
@@ -180,8 +175,11 @@ export function stopTimer(endedAtOverride?: number): SessionRow | null {
     return null;
   }
 
-  const amount =
-    active.rateMinorPerHour === null ? 0 : amountMinor(minutes, active.rateMinorPerHour);
+  // Цена могла появиться, пока таймер шёл. Почасовую ставку сохраняем со старта.
+  const current = active.taskId === null ? null : sessionPricing(active);
+  const pricing = current?.rateSource === 'fixed' || active.rateSource === 'fixed' ? current : null;
+  const rate = pricing ? pricing.rateMinorPerHour : active.rateMinorPerHour;
+  const amount = rate === null ? 0 : amountMinor(minutes, rate);
 
   db.update(workSessions)
     .set({
@@ -189,6 +187,7 @@ export function stopTimer(endedAtOverride?: number): SessionRow | null {
       pausedAt: null,
       pausedMs,
       minutes,
+      ...pricing,
       amountMinor: amount,
       autoPauseReason: null,
       lastHeartbeatAt: now

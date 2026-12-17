@@ -1,7 +1,8 @@
 import { tagsByTask } from './tags';
+import { fixedTaskEarnings, taskTimeCharges } from './fixed-earnings';
 import { sumByCurrency } from '../../src/shared/money';
 import { dayKey, startOfDay } from '../../src/shared/dates';
-import { and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clientTags, clients, projects, tags, tasks, workSessions } from '../db/schema';
 import type {
@@ -14,17 +15,15 @@ import type {
   ProjectCard,
   ProjectDetail,
   ProjectRow,
-  TagRow,
-  TaskRow
+  TagRow
 } from '../../src/shared/ipc-api';
 
 /**
  * Сводки по клиентам и проектам.
  *
  * Здесь живут ответы на вопросы «сколько принёс этот клиент» и «сколько ушло
- * времени на проект». Все они считаются из рабочих сессий: сессия хранит
- * снимок ставки и стоимости (БП1), поэтому сумма за прошлый месяц не
- * изменится от того, что сегодня поменялся тариф.
+ * времени на проект». Отрезки хранят снимок ставки и стоимости (БП1).
+ * Фиксированная цена учитывается отдельно на дату завершения задачи.
  *
  * Деньги не конвертируются между валютами: у каждого проекта своя, и сложить
  * рубли с долларами система не пытается — в спецификации конвертации нет, а
@@ -59,8 +58,7 @@ function emptyTotals(): Totals {
 /**
  * Итоги по рабочим сессиям за период, разложенные по проектам.
  *
- * Один запрос на весь экран: по строке на проект из списка получилось бы
- * столько обращений к базе, сколько проектов на экране.
+ * Сессии и завершённые задачи выбираются сразу для всего экрана.
  */
 function totalsByProject(from: number, to: number): Map<string, Totals> {
   const db = openDatabase();
@@ -85,6 +83,11 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
     value.totals.push({ currency: row.currency, amountMinor: Number(row.amount) || 0 });
     value.lastActivityAt = Math.max(value.lastActivityAt ?? 0, Number(row.last)) || null;
     result.set(row.projectId, value);
+  }
+  for (const { projectId, currency, amountMinor } of fixedTaskEarnings(from, to)) {
+    const value = result.get(projectId) ?? emptyTotals();
+    value.totals = sumByCurrency([...value.totals, { currency, amountMinor }]);
+    result.set(projectId, value);
   }
   return result;
 }
@@ -342,7 +345,10 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
   if (!row) throw new Error('Проект не найден');
 
   const taskRows = db
-    .select()
+    .select({
+      ...getTableColumns(tasks),
+      hasTimeCharges: exists(taskTimeCharges()).mapWith(Boolean)
+    })
     .from(tasks)
     .where(and(eq(tasks.projectId, id), isNull(tasks.archivedAt)))
     .orderBy(asc(tasks.boardOrder))
@@ -373,6 +379,13 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
     if (session.isBillable === 1) entry.totals.push(value);
     byTask.set(session.taskId, entry);
   }
+  for (const { taskId, currency, amountMinor } of fixedTaskEarnings(from, to, [id])) {
+    const entry = byTask.get(taskId) ?? emptyTotals();
+    const value = { currency, amountMinor };
+    entry.totals.push(value);
+    totals.push(value);
+    byTask.set(taskId, entry);
+  }
   const taskTags = tagsByTask(taskRows.map((row) => row.id));
 
   return {
@@ -381,7 +394,7 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
     minutes,
     totals: sumByCurrency(totals),
     tasks: taskRows.map((task) => ({
-      ...(task as TaskRow),
+      ...task,
       minutes: byTask.get(task.id)?.minutes ?? 0,
       totals: sumByCurrency(byTask.get(task.id)?.totals ?? []),
       tags: taskTags.get(task.id) ?? []

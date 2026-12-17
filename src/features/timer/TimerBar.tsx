@@ -7,7 +7,7 @@ import { formatClock } from '@shared/dates';
 import { ghostButton, okButton, plainButton, primaryButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
-import { NO_TARGET, TargetPicker, type Target } from './TargetPicker';
+import { NO_TARGET, TargetPicker, useTimeTargets, type Target } from './TargetPicker';
 
 /**
  * Бегущий счётчик. Вынесен в отдельный компонент, чтобы секундный тикер
@@ -35,6 +35,7 @@ function Elapsed({ session, paused }: { session: SessionView; paused: boolean })
 export function TimerBar(): ReactElement {
   const { timer, busy, start, pause, resume, stop, discard } = useTimer();
   const [target, setTarget] = useState<Target>(NO_TARGET);
+  const { options, fixedTask } = useTimeTargets(target.taskId);
   const [note, setNote] = useState('');
   const [isBillable, setIsBillable] = useState(true);
 
@@ -67,6 +68,7 @@ export function TimerBar(): ReactElement {
             {formatClock(active.startedAt)}
             {active.rateMinorPerHour !== null &&
               ` · ${formatMinor(active.rateMinorPerHour, active.currency)}/ч`}
+            {active.rateSource === 'fixed' && ' · фиксированная цена за задачу'}
             {active.isBillable === 0 && ' · не оплачивается'}
           </div>
         </div>
@@ -107,6 +109,7 @@ export function TimerBar(): ReactElement {
           разобрав его потом. */}
       <TargetPicker
         value={target}
+        options={options}
         onChange={setTarget}
         className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2"
       />
@@ -119,14 +122,22 @@ export function TimerBar(): ReactElement {
         onChange={(event) => setNote(event.target.value)}
       />
 
-      <label className="flex items-center gap-2 text-sm text-ink-2">
-        <input
-          type="checkbox"
-          checked={isBillable}
-          onChange={(event) => setIsBillable(event.target.checked)}
-        />
-        оплачивается
-      </label>
+      {fixedTask ? (
+        <span className="text-sm text-ink-2">
+          {fixedTask.isBillable
+            ? `${formatMinor(fixedTask.fixedPriceMinor, fixedTask.currency)} за задачу`
+            : 'Без оплаты'}
+        </span>
+      ) : (
+        <label className="flex items-center gap-2 text-sm text-ink-2">
+          <input
+            type="checkbox"
+            checked={isBillable}
+            onChange={(event) => setIsBillable(event.target.checked)}
+          />
+          оплачивается
+        </label>
+      )}
 
       <button
         className={primaryButton}
