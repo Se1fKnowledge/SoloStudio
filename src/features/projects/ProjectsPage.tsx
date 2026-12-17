@@ -4,6 +4,8 @@ import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { dayKey, humanDay } from '@shared/dates';
 import { Donut, Bars } from '@shared/ui/Charts';
+import { SearchField, StatusFilter } from '@shared/ui/Filters';
+import { createScreenState } from '../../store/screenState';
 import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   BILLING_MODE_RU,
@@ -14,6 +16,7 @@ import {
   type Period,
   type ProjectCard,
   type ProjectDetail,
+  type TaskStatus,
   type ProjectRateRow
 } from '@shared/ipc-api';
 import { BoardPage } from '../board/BoardPage';
@@ -23,6 +26,12 @@ import { ProjectForm, TaskForm } from '../catalog/forms';
 import { RateChangeDialog } from './RateChangeDialog';
 import { useToday } from '@/clock';
 
+const usePeriod = createScreenState<Period>('month');
+const projectDefaults = { query: '', completion: '' };
+const useProjectFilters = createScreenState(projectDefaults);
+const taskDefaults: { query: string; status: TaskStatus | '' } = { query: '', status: '' };
+const useProjectTaskFilters = createScreenState(taskDefaults);
+
 /**
  * Проекты: список со сводкой и карточка проекта.
  *
@@ -31,7 +40,8 @@ import { useToday } from '@/clock';
  * те же компоненты: расходиться в поведении им нельзя.
  */
 export function ProjectsPage(): ReactElement {
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriod] = usePeriod();
+  const [filter, select] = useProjectFilters();
   const [cards, setCards] = useState<ProjectCard[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<boolean>(false);
@@ -65,6 +75,13 @@ export function ProjectsPage(): ReactElement {
 
   const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
   const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
+  const search = filter.query.trim().toLocaleLowerCase();
+  const visible = cards.filter(
+    (card) =>
+      (!filter.completion ||
+        (card.completedAt === null ? 'active' : 'complete') === filter.completion) &&
+      [card.name, card.clientName].some((text) => text.toLocaleLowerCase().includes(search))
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -76,11 +93,36 @@ export function ProjectsPage(): ReactElement {
           + Новый проект
         </button>
         <span className="ml-auto text-sm text-ink-2">
-          Проектов: {cards.length} · {formatMinutes(totalMinutes)} · {totalAmount}
+          Всего проектов: {cards.length} · {formatMinutes(totalMinutes)} · {totalAmount}
         </span>
       </div>
 
       <section className="rounded-app border border-line bg-surface">
+        <div className="task-filters border-b border-line px-4 py-3">
+          <SearchField
+            label="Проект или клиент"
+            value={filter.query}
+            onChange={(query) => select({ ...filter, query })}
+          />
+          <select
+            aria-label="Состояние проекта"
+            data-active={!!filter.completion}
+            value={filter.completion}
+            onChange={(event) => select({ ...filter, completion: event.target.value })}
+          >
+            <option value="">все проекты</option>
+            <option value="active">в работе</option>
+            <option value="complete">завершённые</option>
+          </select>
+          {(search || filter.completion) && (
+            <button className="text-accent" onClick={() => select(projectDefaults)}>
+              Сбросить
+            </button>
+          )}
+          <span className="ml-auto" aria-live="polite">
+            Показано {visible.length} из {cards.length}
+          </span>
+        </div>
         <header className="grid grid-cols-[2.2fr_1.4fr_0.8fr_1fr_1fr_1.4fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
           <span>проект</span>
           <span>клиент</span>
@@ -96,7 +138,12 @@ export function ProjectsPage(): ReactElement {
           </p>
         )}
 
-        {cards.map((card) => (
+        {cards.length > 0 && !visible.length && (
+          <p className="px-4 py-8 text-center text-sm text-ink-3">
+            По выбранным условиям проектов нет.
+          </p>
+        )}
+        {visible.map((card) => (
           <button
             key={card.id}
             onClick={() => setOpenId(card.id)}
@@ -172,6 +219,7 @@ function ProjectCardView({
   onBack: () => void;
 }): ReactElement {
   const [tab, setTab] = useState<Inner>('overview');
+  const [taskFilter, setTaskFilter] = useProjectTaskFilters(id);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [problem, setProblem] = useState(false);
@@ -243,7 +291,9 @@ function ProjectCardView({
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <PeriodPicker period={period} onChange={onPeriod} />
+          {(tab === 'overview' || tab === 'tasks' || tab === 'dashboard') && (
+            <PeriodPicker period={period} onChange={onPeriod} />
+          )}
           <button
             className={smallButton}
             onClick={() => {
@@ -308,7 +358,11 @@ function ProjectCardView({
 
       {tab === 'tasks' && (
         <div className="min-h-0 flex-1 overflow-auto">
-          <TaskTable detail={detail} onOpen={setTaskForm} />
+          <TaskTable
+            detail={detail}
+            onOpen={setTaskForm}
+            filters={{ value: taskFilter, change: setTaskFilter }}
+          />
         </div>
       )}
 
@@ -404,6 +458,15 @@ function ProjectCardView({
         <TaskForm
           projectId={detail.id}
           initial={taskForm}
+          defaultStatus={tab === 'tasks' && taskFilter.status ? taskFilter.status : 'todo'}
+          onSaved={(saved) => {
+            if (taskForm === null && tab === 'tasks') {
+              setTaskFilter({
+                query: '',
+                status: taskFilter.status === saved.status ? saved.status : ''
+              });
+            }
+          }}
           onClose={() => {
             setTaskForm(undefined);
             reload();
@@ -448,16 +511,45 @@ function RateHistory({
 
 function TaskTable({
   detail,
-  onOpen
+  onOpen,
+  filters
 }: {
   detail: ProjectDetail;
   onOpen: (task: ProjectDetail['tasks'][number] | null) => void;
+  filters?: { value: typeof taskDefaults; change: (filter: typeof taskDefaults) => void };
 }): ReactElement {
+  const { query, status } = filters?.value ?? taskDefaults;
+  const search = query.trim().toLocaleLowerCase();
+  const tasks = detail.tasks.filter(
+    (task) =>
+      (!status || status === task.status) &&
+      [task.title, task.description].some((value) => value.toLocaleLowerCase().includes(search))
+  );
   return (
     <section className="rounded-app border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h2 className="text-sm font-semibold">Задачи проекта · {detail.tasks.length}</h2>
-        <button className="task-primary" onClick={() => onOpen(null)}>
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-sm font-semibold">Задачи проекта · {tasks.length}</h2>
+        {filters && (
+          <>
+            <SearchField
+              label="Поиск задач"
+              value={query}
+              onChange={(query) => filters.change({ query, status })}
+            />
+            <div className="task-filters">
+              <StatusFilter
+                value={status}
+                onChange={(status) => filters.change({ query, status })}
+              />
+              {(search || status) && (
+                <button className="text-accent" onClick={() => filters.change(taskDefaults)}>
+                  Сбросить
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        <button className="task-primary ml-auto" onClick={() => onOpen(null)}>
           Новая задача
         </button>
       </div>
@@ -473,7 +565,10 @@ function TaskTable({
         <p className="px-4 py-6 text-center text-sm text-ink-3">Задач пока нет.</p>
       )}
 
-      {detail.tasks.map((task) => {
+      {!!detail.tasks.length && !tasks.length && (
+        <p className="px-4 py-6 text-center text-sm text-ink-3">По выбранным условиям задач нет.</p>
+      )}
+      {tasks.map((task) => {
         const over =
           task.estimateMinutes !== null &&
           task.estimateMinutes > 0 &&
@@ -492,8 +587,10 @@ function TaskTable({
                   Сохранены начисления за время. Цена задачи отдельно не добавляется.
                 </span>
               )}
-              {task.fixedPriceMinor !== null && !task.hasTimeCharges &&
-                task.status === 'done' && task.completedAt === null && (
+              {task.fixedPriceMinor !== null &&
+                !task.hasTimeCharges &&
+                task.status === 'done' &&
+                task.completedAt === null && (
                   <span className="block text-xs text-warn">
                     Дата завершения неизвестна. Цена не включена в итог.
                   </span>

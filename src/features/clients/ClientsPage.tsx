@@ -4,6 +4,8 @@ import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, dayKey } from '@shared/dates';
 import { Avatar } from '@shared/ui/Avatar';
+import { SearchField } from '@shared/ui/Filters';
+import { createScreenState } from '../../store/screenState';
 import { Donut, Bars } from '@shared/ui/Charts';
 import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
@@ -19,6 +21,9 @@ import { ClientForm, ProjectForm } from '../catalog/forms';
 import { TagDots } from '../tags/TagPicker';
 import { FinancePage } from '../finance/FinancePage';
 
+const useClientSearch = createScreenState('');
+const usePeriod = createScreenState<Period>('month');
+
 /**
  * Клиенты: список, сводка по заработку и карточка конкретного клиента.
  *
@@ -27,7 +32,8 @@ import { FinancePage } from '../finance/FinancePage';
  * меняется от того, что сегодня поменялся тариф.
  */
 export function ClientsPage(): ReactElement {
-  const [period, setPeriod] = useState<Period>('month');
+  const [period, setPeriod] = usePeriod();
+  const [query, setQuery] = useClientSearch();
   const [cards, setCards] = useState<ClientCard[]>([]);
   const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
@@ -69,6 +75,10 @@ export function ClientsPage(): ReactElement {
   const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
   const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
   const currencies = [...new Set(slices.map((s) => s.currency))];
+  const search = query.trim().toLocaleLowerCase();
+  const visible = cards.filter((card) =>
+    [card.name, card.contact].some((text) => text.toLocaleLowerCase().includes(search))
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -128,6 +138,17 @@ export function ClientsPage(): ReactElement {
       </div>
 
       <section className="rounded-app border border-line bg-surface">
+        <div className="task-filters border-b border-line px-4 py-3">
+          <SearchField label="Имя или контакт" value={query} onChange={setQuery} />
+          {search && (
+            <button className="text-accent" onClick={() => setQuery('')}>
+              Сбросить
+            </button>
+          )}
+          <span className="ml-auto" aria-live="polite">
+            Показано {visible.length} из {cards.length}
+          </span>
+        </div>
         <header className="grid grid-cols-[2.5fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
           <span>клиент</span>
           <span className="text-right">проектов</span>
@@ -142,7 +163,12 @@ export function ClientsPage(): ReactElement {
           </p>
         )}
 
-        {cards.map((card) => (
+        {cards.length > 0 && !visible.length && (
+          <p className="px-4 py-8 text-center text-sm text-ink-3">
+            По вашему запросу клиентов нет.
+          </p>
+        )}
+        {visible.map((card) => (
           <button
             key={card.id}
             onClick={() => setOpenId(card.id)}

@@ -158,6 +158,21 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
   }
 
   const checked = backup as BackupFile;
+  // При импорте старой копии миграции уже применены к базе-приёмнику.
+  // Воссоздаём тот же начальный порядок, что и при обновлении SQLite.
+  const rows = checked.tables.tasks;
+  if (rows?.length && rows.every((row) => row.plan_order === undefined)) {
+    const next = new Map<unknown, number>();
+    const ordered = [...rows].sort(
+      (a, b) =>
+        Number(a.board_order) - Number(b.board_order) || Number(a.created_at) - Number(b.created_at)
+    );
+    for (const row of ordered) {
+      const position = next.get(row.project_id) ?? 0;
+      row.plan_order = position;
+      next.set(row.project_id, position + 1);
+    }
+  }
   return { backup: checked, summary: summarize(checked) };
 }
 

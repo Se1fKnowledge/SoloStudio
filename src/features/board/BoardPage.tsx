@@ -9,11 +9,14 @@ import { api } from '@/api';
 import { formatMinutes } from '@shared/timer-math';
 import { formatMinor } from '@shared/money';
 import { smallButton } from '@shared/ui/Field';
+import { SearchField, StatusFilter } from '@shared/ui/Filters';
+import { createScreenState } from '../../store/screenState';
 import {
   TASK_PRIORITY_RU,
   TASK_STATUSES,
   TASK_STATUS_RU,
   type BoardCard,
+  type BoardFilter,
   type ProjectPickerRow,
   type TagRow,
   type TaskStatus
@@ -26,6 +29,20 @@ import { TaskForm } from '../catalog/forms';
 
 /** Сколько точек указатель должен пройти, чтобы это считалось переносом. */
 const DRAG_THRESHOLD = 4;
+type View = 'board' | 'list';
+const useView = createScreenState<View>('board');
+interface TaskFilters extends BoardFilter {
+  query: string;
+  status: TaskStatus | '';
+}
+const defaults: TaskFilters = {
+  projectId: null,
+  tagId: null,
+  billableOnly: false,
+  query: '',
+  status: ''
+};
+const useTaskFilters = createScreenState(defaults);
 
 /**
  * Канбан-доска (БТ1.12).
@@ -38,11 +55,9 @@ const DRAG_THRESHOLD = 4;
 export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
   const {
     cards: all,
-    filter,
     busy,
     error,
     load,
-    setFilter,
     move,
     setBillable,
     dismissError
@@ -53,13 +68,15 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
   const [adding, setAdding] = useState<TaskStatus | null>(null);
-  const [query, setQuery] = useState('');
-  const [view, setView] = useState<'board' | 'list'>('board');
-  const [statusFilter, setStatusFilter] = useState<TaskStatus | ''>('');
+  const [globalView, setView] = useView();
+  const view = lockedProjectId ? 'board' : globalView;
+  const [filter, select] = useTaskFilters(lockedProjectId ?? view);
+  const { query, status: statusFilter } = filter;
   const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
   const columns = useRef(new Map<TaskStatus, HTMLElement>());
   const search = query.trim().toLocaleLowerCase();
-  const cards = all.filter(
+  const scope = filter.projectId ? all.filter((card) => card.projectId === filter.projectId) : all;
+  const cards = scope.filter(
     (card) =>
       (!statusFilter || card.status === statusFilter) &&
       (!filter.tagId || card.tags.some((tag) => tag.id === filter.tagId)) &&
@@ -72,7 +89,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
         ...card.tags.map((t) => t.name)
       ].some((value) => value.toLocaleLowerCase().includes(search))
   );
-  const inProgress = all.filter((card) => card.status === 'doing').length;
+  const inProgress = scope.filter((card) => card.status === 'doing').length;
   const filtered = !!(
     search ||
     statusFilter ||
@@ -97,9 +114,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
   }, [load]);
 
   function clearFilters(): void {
-    setQuery('');
-    setStatusFilter('');
-    void setFilter({ projectId: lockedProjectId ?? null, tagId: null, billableOnly: false });
+    select(defaults);
   }
   /** Куда опустить карточку: колонка под указателем и место в ней. */
   function dropTarget(clientX: number, clientY: number, fallback: TaskStatus): Drop {
@@ -191,16 +206,11 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
             </button>
           </div>
         )}
-        <label className="task-search">
-          <Icon name="search" />
-          <input
-            type="search"
-            aria-label="Поиск задач"
-            placeholder="Поиск задач"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <SearchField
+          label="Поиск задач"
+          value={query}
+          onChange={(query) => select({ ...filter, query })}
+        />
         <button className="task-primary" onClick={() => setAdding(statusFilter || 'todo')}>
           <Icon name="plus" />
           Новая задача
@@ -210,8 +220,9 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
         {!lockedProjectId && (
           <select
             aria-label="Фильтр по проекту"
+            data-active={!!filter.projectId}
             value={filter.projectId ?? ''}
-            onChange={(e) => void setFilter({ projectId: e.target.value || null })}
+            onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
           >
             <option value="">все проекты</option>
             {projects.map((p) => (
@@ -223,8 +234,9 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
         )}
         <select
           aria-label="Фильтр по тегу"
+          data-active={!!filter.tagId}
           value={filter.tagId ?? ''}
-          onChange={(e) => void setFilter({ tagId: e.target.value || null })}
+          onChange={(e) => select({ ...filter, tagId: e.target.value || null })}
         >
           <option value="">все теги</option>
           {tags.map((tag) => (
@@ -233,23 +245,12 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
             </option>
           ))}
         </select>
-        <select
-          aria-label="Фильтр по статусу"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as TaskStatus | '')}
-        >
-          <option value="">все статусы</option>
-          {TASK_STATUSES.map((st) => (
-            <option key={st} value={st}>
-              {TASK_STATUS_RU[st]}
-            </option>
-          ))}
-        </select>
+        <StatusFilter value={statusFilter} onChange={(status) => select({ ...filter, status })} />
         <label>
           <input
             type="checkbox"
             checked={filter.billableOnly}
-            onChange={(e) => void setFilter({ billableOnly: e.target.checked })}
+            onChange={(e) => select({ ...filter, billableOnly: e.target.checked })}
           />{' '}
           только оплачиваемые
         </label>
@@ -260,6 +261,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
         )}
         <span className="ml-auto" aria-live="polite">
           Задач: {cards.length}
+          {filtered && ` из ${all.length}`}
           {cards.length > 0 && ' · ' + formatMinutes(totalLogged(cards))}
         </span>
       </div>
@@ -283,7 +285,15 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
           Лимит превышен. В работе сейчас {inProgress}, установленный максимум — {wipLimit}.
         </p>
       )}
-      {filtered && cards.length === 0 && !busy && (
+      {scope.length === 0 && !busy && !error && !problem && (
+        <p className="text-sm text-ink-2">
+          {lockedProjectId || filter.projectId
+            ? 'В этом проекте пока нет задач.'
+            : 'Задач пока нет.'}{' '}
+          Нажмите «Новая задача», чтобы добавить первую.
+        </p>
+      )}
+      {scope.length > 0 && cards.length === 0 && !busy && (
         <p className="text-sm text-ink-2">
           По выбранным условиям задач нет.{' '}
           <button className="text-accent" onClick={clearFilters}>
@@ -334,7 +344,9 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
                       <span>
                         {card.fixedPriceMinor !== null && card.isBillable
                           ? formatMinor(card.fixedPriceMinor, card.currency)
-                          : card.isBillable ? 'Оплачивается' : 'Без оплаты'}
+                          : card.isBillable
+                            ? 'Оплачивается'
+                            : 'Без оплаты'}
                       </span>
                       <span className="text-right">
                         {formatMinutes(card.loggedMinutes)}
@@ -396,13 +408,13 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
           defaultTag={filter.tagId}
           onSaved={(saved) => {
             if (adding) {
-              setQuery('');
-              setStatusFilter('');
-              if (filter.projectId && saved.projectId !== filter.projectId)
-                void setFilter({ projectId: saved.projectId });
-              if (filter.tagId && !saved.tagIds?.includes(filter.tagId))
-                void setFilter({ tagId: null });
-              if (!saved.isBillable) void setFilter({ billableOnly: false });
+              select({
+                projectId: filter.projectId ? saved.projectId : null,
+                query: saved.title.toLocaleLowerCase().includes(search) ? query : '',
+                status: saved.status === statusFilter ? statusFilter : '',
+                tagId: filter.tagId && saved.tagIds?.includes(filter.tagId) ? filter.tagId : null,
+                billableOnly: filter.billableOnly && saved.isBillable
+              });
             }
           }}
           onClose={() => {
@@ -486,10 +498,7 @@ function Card({
       )}
       <footer>
         {card.fixedPriceMinor !== null && (
-          <span
-            className="font-medium tabular-nums text-ink"
-            title="Фиксированная цена за задачу"
-          >
+          <span className="font-medium tabular-nums text-ink" title="Фиксированная цена за задачу">
             {formatMinor(card.fixedPriceMinor, card.currency)}
           </span>
         )}

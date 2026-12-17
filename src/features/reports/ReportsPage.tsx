@@ -4,10 +4,11 @@ import { useToday } from '@/clock';
 import { formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay } from '@shared/dates';
-import { PERIOD_PRESETS, PERIOD_PRESET_RU, rangeFor, type PeriodPreset } from '@shared/periods';
+import { PERIOD_PRESETS, PERIOD_PRESET_RU, type PeriodPreset } from '@shared/periods';
+import { usePeriodFilter } from '../../store/periodFilter';
 import { plainButton, primaryButton, smallButton } from '@shared/ui/Field';
+import { createScreenState } from '../../store/screenState';
 import type {
-  FinanceRange,
   ProjectPickerRow,
   ReportDocument,
   ReportFormat,
@@ -17,6 +18,9 @@ import type {
 } from '@shared/ipc-api';
 
 const FORMAT_RU: Record<ReportFormat, string> = { pdf: 'PDF', csv: 'CSV', xlsx: 'Excel' };
+const useHideRevoked = createScreenState(false);
+const useReportProject = createScreenState<string | null>(null);
+const useNonBillable = createScreenState(false);
 
 /**
  * Отчёты клиенту (БТ4).
@@ -32,10 +36,11 @@ const FORMAT_RU: Record<ReportFormat, string> = { pdf: 'PDF', csv: 'CSV', xlsx: 
 export function ReportsPage(): ReactElement {
   const today = useToday();
   const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [preset, setPreset] = useState<PeriodPreset>('month');
-  const [range, setRange] = useState<FinanceRange>(() => rangeFor('month', today));
-  const [includeNonBillable, setIncludeNonBillable] = useState(false);
+  const [selectedProject, setProjectId] = useReportProject();
+  const projectId =
+    projects.find((project) => project.id === selectedProject)?.id ?? projects[0]?.id ?? null;
+  const { preset, range, choose: selectPeriod, setRange } = usePeriodFilter('reports', today);
+  const [includeNonBillable, setIncludeNonBillable] = useNonBillable();
   /** null — черновик; иначе открыт выданный отчёт. */
   const [openReportId, setOpenReportId] = useState<string | null>(null);
 
@@ -46,6 +51,9 @@ export function ReportsPage(): ReactElement {
     html: string;
   } | null>(null);
   const [issued, setIssued] = useState<ReportListRow[]>([]);
+  const [hideRevoked, setHideRevoked] = useHideRevoked(projectId ?? 'global');
+  const projectReports = issued.filter((row) => row.projectId === projectId);
+  const visibleReports = projectReports.filter((row) => !hideRevoked || row.revokedAt === null);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,10 +62,7 @@ export function ReportsPage(): ReactElement {
   useEffect(() => {
     api()
       .projects.listAll()
-      .then((rows) => {
-        setProjects(rows);
-        setProjectId((current) => current ?? rows[0]?.id ?? null);
-      })
+      .then(setProjects)
       .catch((cause: unknown) => setError(message(cause)));
   }, []);
 
@@ -90,10 +95,18 @@ export function ReportsPage(): ReactElement {
 
   useEffect(() => {
     if (projectId === null) return;
+    let active = true;
     api()
       .reports.list(projectId)
-      .then(setIssued)
-      .catch((cause: unknown) => setError(message(cause)));
+      .then((rows) => {
+        if (active) setIssued(rows);
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(message(cause));
+      });
+    return () => {
+      active = false;
+    };
   }, [projectId, revision]);
 
   // Старый документ не должен оставаться доступным после смены проекта или периода.
@@ -101,9 +114,8 @@ export function ReportsPage(): ReactElement {
   const document = current?.doc ?? null;
 
   function choose(value: PeriodPreset): void {
-    setPreset(value);
+    selectPeriod(value);
     setOpenReportId(null);
-    if (value !== 'custom') setRange(rangeFor(value, today));
   }
 
   function run(action: () => Promise<unknown>): void {
@@ -345,12 +357,34 @@ export function ReportsPage(): ReactElement {
             <h2 className="border-b border-line px-4 py-2 text-xs font-semibold uppercase tracking-wider text-ink-3">
               Выданные отчёты
             </h2>
-            {issued.length === 0 && (
+            {(hideRevoked || projectReports.some((row) => row.revokedAt !== null)) && (
+              <div className="task-filters border-b border-line px-3 py-2">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={hideRevoked}
+                    onChange={(event) => setHideRevoked(event.target.checked)}
+                  />
+                  скрыть отозванные
+                </label>
+                {hideRevoked && (
+                  <button className="text-accent" onClick={() => setHideRevoked(false)}>
+                    Сбросить
+                  </button>
+                )}
+              </div>
+            )}
+            {projectReports.length === 0 && (
               <p className="px-4 py-5 text-center text-xs text-ink-3">
                 По этому проекту отчётов ещё не выдавали.
               </p>
             )}
-            {issued.map((row) => (
+            {projectReports.length > 0 && !visibleReports.length && (
+              <p className="px-4 py-5 text-center text-xs text-ink-3">
+                Все отчёты проекта отозваны.
+              </p>
+            )}
+            {visibleReports.map((row) => (
               <div
                 key={row.id}
                 className={`flex items-center gap-2 border-b border-line px-4 py-2 text-sm last:border-b-0 ${

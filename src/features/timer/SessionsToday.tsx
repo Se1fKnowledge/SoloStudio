@@ -7,10 +7,11 @@ import { plainButton, smallButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
+import { matchesTime, type TimeFilter } from './TimeFilters';
 import { TagDots } from '../tags/TagPicker';
 
 /** Учтённые отрезки за день: итоги, правка, подтверждение. */
-export function SessionsToday(): ReactElement {
+export function SessionsToday({ filter }: { filter: TimeFilter }): ReactElement {
   const { sessions, day, setDay, busy, removeSession, confirmSessions } = useTimer();
   const today = useToday();
   // null — форма закрыта.
@@ -19,16 +20,20 @@ export function SessionsToday(): ReactElement {
   // В хранилище лежит вся показанная неделя, поэтому список берёт из неё свой
   // день. Отрезок, перешедший через полночь, остаётся в том дне, когда работа
   // началась: именно тогда её и делали.
-  const rows = sessions.filter((session) => dayKey(session.startedAt) === day);
+  const dayRows = sessions.filter((session) => dayKey(session.startedAt) === day);
+  const rows = dayRows.filter((session) => matchesTime(session, filter));
+  const filtered = !!(filter.projectId || filter.taskId);
 
-  const closed = rows.filter((session) => session.endedAt !== null);
+  const closed = dayRows.filter((session) => session.endedAt !== null);
   const totalMinutes = closed.reduce((sum, session) => sum + session.minutes, 0);
   const billableMinutes = closed
     .filter((session) => session.isBillable === 1)
     .reduce((sum, session) => sum + session.minutes, 0);
   const totalAmount = formatTotals(closed.filter((session) => session.isBillable === 1));
 
-  const drafts = closed.filter((session) => session.state === 'draft').map((session) => session.id);
+  const drafts = closed
+    .filter((session) => session.state === 'draft' && matchesTime(session, filter))
+    .map((session) => session.id);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-app border border-line bg-surface">
@@ -50,6 +55,7 @@ export function SessionsToday(): ReactElement {
         )}
 
         <span className="ml-auto text-sm text-ink-2">
+          {filtered && `Показано ${rows.length} из ${dayRows.length} · за весь день `}
           {formatMinutes(totalMinutes)}
           {billableMinutes !== totalMinutes && ` · оплачиваемого ${formatMinutes(billableMinutes)}`}
           {` · ${totalAmount}`}
@@ -61,7 +67,7 @@ export function SessionsToday(): ReactElement {
             disabled={busy}
             onClick={() => void confirmSessions(drafts, true)}
           >
-            подтвердить все ({drafts.length})
+            {filtered ? 'подтвердить показанные' : 'подтвердить все'} ({drafts.length})
           </button>
         )}
         <button className={plainButton} onClick={() => setForm({ row: null })}>
@@ -72,7 +78,9 @@ export function SessionsToday(): ReactElement {
       <div className="min-h-0 flex-1 overflow-auto">
         {rows.length === 0 ? (
           <p className="px-4 py-10 text-center text-sm text-ink-3">
-            За этот день ничего не учтено. Запустите таймер или внесите время вручную.
+            {dayRows.length
+              ? 'По выбранным условиям за день записей нет.'
+              : 'За этот день ничего не учтено. Запустите таймер или внесите время вручную.'}
           </p>
         ) : (
           rows.map((session) => (
@@ -122,11 +130,15 @@ export function SessionsToday(): ReactElement {
                 {session.endedAt === null ? '—' : formatMinutes(session.minutes)}
               </div>
               <div className="w-28 shrink-0 text-right font-mono text-sm">
-                {session.endedAt === null ? '—' : session.rateSource === 'fixed' ? (
+                {session.endedAt === null ? (
+                  '—'
+                ) : session.rateSource === 'fixed' ? (
                   <span className="font-sans text-xs text-ink-2">
                     {session.isBillable ? 'Цена за задачу' : 'Без оплаты'}
                   </span>
-                ) : formatMinor(session.amountMinor, session.currency)}
+                ) : (
+                  formatMinor(session.amountMinor, session.currency)
+                )}
               </div>
 
               {session.endedAt !== null && session.state !== 'invoiced' && (

@@ -382,6 +382,7 @@ export function TaskForm({
   allowProjectChoice?: boolean;
   onSaved?: (input: {
     status: TaskStatus;
+    plannedFrom: string | null;
     projectId: string;
     tagIds?: string[];
     isBillable: boolean;
@@ -460,7 +461,14 @@ export function TaskForm({
                 plannedTo: plannedTo || null
               }),
             () => {
-              onSaved?.({ status, projectId, tagIds, isBillable, title });
+              onSaved?.({
+                status,
+                projectId,
+                tagIds,
+                isBillable,
+                title,
+                plannedFrom: plannedFrom || null
+              });
               onClose();
             }
           );
@@ -551,7 +559,10 @@ export function TaskForm({
                 onChange={(e) => setEstimate(e.target.value)}
               />
             </Field>
-            <Field label="Фиксированная цена" hint="Начисляется один раз в статусе «Готово». Для почасовой работы оставьте поле пустым.">
+            <Field
+              label="Фиксированная цена"
+              hint="Начисляется один раз в статусе «Готово». Для почасовой работы оставьте поле пустым."
+            >
               <input
                 inputMode="decimal"
                 className={inputClass}

@@ -252,14 +252,17 @@ export function createTask(input: TaskInput): TaskRow {
     throw new Error('Выберите действующий проект и клиента');
   }
   // Новая задача становится последней в своей колонке доски.
-  const siblings = listTasks(input.projectId).filter((task) => task.status === input.status);
+  const projectTasks = listTasks(input.projectId);
+  const siblings = projectTasks.filter((task) => task.status === input.status);
   const boardOrder = siblings.reduce((max, task) => Math.max(max, task.boardOrder), -1) + 1;
+  const planOrder = projectTasks.reduce((max, task) => Math.max(max, task.planOrder), -1) + 1;
 
   const row = {
     id: newId('tsk'),
     projectId: input.projectId,
     ...taskFields(input, project.currency),
     boardOrder,
+    planOrder,
     createdAt: Date.now(),
     archivedAt: null
   };

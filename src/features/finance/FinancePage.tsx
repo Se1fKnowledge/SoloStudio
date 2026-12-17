@@ -4,12 +4,8 @@ import { useToday } from '@/clock';
 import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, shortDay, daysBetween, isCalendarDay } from '@shared/dates';
-import {
-  PERIOD_PRESETS as PRESETS,
-  PERIOD_PRESET_RU as PRESET_RU,
-  rangeFor,
-  type PeriodPreset as Preset
-} from '@shared/periods';
+import { PERIOD_PRESETS as PRESETS, PERIOD_PRESET_RU as PRESET_RU } from '@shared/periods';
+import { usePeriodFilter } from '../../store/periodFilter';
 import { Donut, StackedColumns, type Column } from '@shared/ui/Charts';
 import { plainButton, smallButton } from '@shared/ui/Field';
 import {
@@ -24,6 +20,9 @@ import {
   type ProjectEfficiency
 } from '@shared/ipc-api';
 import { MoneyForm } from './MoneyForm';
+import { createScreenState } from '../../store/screenState';
+
+const useMoneyKind = createScreenState<MoneyRow['kind'] | ''>('');
 
 /**
  * Финансовый дашборд (БТ3).
@@ -41,8 +40,9 @@ import { MoneyForm } from './MoneyForm';
  */
 export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): ReactElement {
   const today = useToday();
-  const [preset, setPreset] = useState<Preset>('month');
-  const [range, setRange] = useState<FinanceRange>(() => rangeFor('month', today));
+  const { clientId, projectId } = scope;
+  const areaKey = projectId ?? clientId ?? 'global';
+  const { preset, range, choose, setRange } = usePeriodFilter('money:' + areaKey, today);
 
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [income, setIncome] = useState<IncomeChart | null>(null);
@@ -59,7 +59,8 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
   const allowed = allowedSteps(range);
   const step =
     chosenStep !== null && allowed.includes(chosenStep) ? chosenStep : defaultStep(range);
-  const { clientId, projectId } = scope;
+  const [kind, setKind] = useMoneyKind(areaKey);
+  const visibleMoney = kind ? money.filter((row) => row.kind === kind) : money;
 
   function reload(): void {
     const area: FinanceScope = { clientId, projectId };
@@ -80,11 +81,6 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
   }
 
   useEffect(reload, [range, clientId, projectId, step]);
-
-  function choose(value: Preset): void {
-    setPreset(value);
-    if (value !== 'custom') setRange(rangeFor(value, today));
-  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -324,6 +320,26 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
       )}
 
       <section className="rounded-app border border-line bg-surface">
+        <div className="task-filters border-b border-line px-4 py-3">
+          <select
+            aria-label="Вид операции"
+            value={kind}
+            data-active={!!kind}
+            onChange={(event) => setKind(event.target.value as MoneyRow['kind'] | '')}
+          >
+            <option value="">все операции</option>
+            <option value="payment">поступления</option>
+            <option value="expense">расходы</option>
+          </select>
+          {kind && (
+            <button className="text-accent" onClick={() => setKind('')}>
+              Сбросить
+            </button>
+          )}
+          <span className="ml-auto" aria-live="polite">
+            Показано {visibleMoney.length} из {money.length}
+          </span>
+        </div>
         <header className="grid grid-cols-[1.2fr_2fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
           <span>день</span>
           <span>что это</span>
@@ -337,7 +353,12 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
           </p>
         )}
 
-        {money.map((row) => (
+        {money.length > 0 && !visibleMoney.length && (
+          <p className="px-4 py-6 text-center text-sm text-ink-3">
+            Операций выбранного вида за период нет.
+          </p>
+        )}
+        {visibleMoney.map((row) => (
           <div
             key={`${row.kind}-${row.id}`}
             className="grid grid-cols-[1.2fr_2fr_1fr_1fr] items-center gap-3 border-b border-line px-4 py-2 text-sm last:border-b-0"

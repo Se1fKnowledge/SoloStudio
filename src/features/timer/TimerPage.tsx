@@ -6,13 +6,20 @@ import { Icon } from '@shared/ui/Icon';
 import { SessionsToday } from './SessionsToday';
 import { TimerBar } from './TimerBar';
 import { WeekGrid } from './WeekGrid';
+import { useTimeTargets } from './TargetPicker';
+import { TimeFilters, allTime } from './TimeFilters';
+import { createScreenState } from '../../store/screenState';
 
 type View = 'grid' | 'list';
+const useView = createScreenState<View>('grid');
+const useTimeFilter = createScreenState(allTime);
 
 /** Экран учёта времени: таймер, сетка недели или список дня, разбор незакрытой сессии. */
 export function TimerPage(): ReactElement {
   const { day, error, notice, dismissError, dismissNotice } = useTimer();
-  const [view, setView] = useState<View>('grid');
+  const [view, setView] = useView();
+  const [filter, setFilter] = useTimeFilter(view);
+  const options = useTimeTargets();
 
   const [manual, setManual] = useState(false);
 
@@ -36,11 +43,11 @@ export function TimerPage(): ReactElement {
         </div>
       )}
 
-      <TimerBar />
+      <TimerBar options={options} />
 
       {/* Сетка показывает, как лёг день; список нужен для разбора: пометить
           подтверждённым, увидеть правки и источник отрезка. */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="view-switch">
           <button aria-pressed={view === 'grid'} onClick={() => setView('grid')}>
             <Icon name="calendar" />
@@ -51,9 +58,10 @@ export function TimerPage(): ReactElement {
             Список за день
           </button>
         </div>
+        <TimeFilters options={options} filter={filter} onChange={setFilter} />
         {view === 'grid' && (
           <button
-            className="inline-flex items-center gap-1 text-sm text-accent"
+            className="ml-auto inline-flex items-center gap-1 text-sm text-accent"
             onClick={() => setManual(true)}
           >
             <Icon name="plus" />
@@ -61,7 +69,7 @@ export function TimerPage(): ReactElement {
           </button>
         )}
       </div>
-      {view === 'grid' ? <WeekGrid /> : <SessionsToday />}
+      {view === 'grid' ? <WeekGrid filter={filter} /> : <SessionsToday filter={filter} />}
       {manual && <SessionForm initial={null} day={day} onClose={() => setManual(false)} />}
     </div>
   );

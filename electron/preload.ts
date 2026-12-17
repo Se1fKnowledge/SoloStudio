@@ -43,6 +43,7 @@ import {
   ProjectEfficiency,
   RateChangePreview,
   PlanFilter,
+  PlanMove,
   ProjectCard,
   ProjectDetail,
   PlanRow,
@@ -164,6 +165,7 @@ const api: SoloStudioApi = {
 
   plan: {
     list: (filter: PlanFilter) => ipcRenderer.invoke(IPC.planList, filter) as Promise<PlanRow[]>,
+    move: (input: PlanMove) => ipcRenderer.invoke(IPC.planMove, input) as Promise<void>,
     set: (id: string, from: string | null, to: string | null) =>
       ipcRenderer.invoke(IPC.planSet, id, from, to) as Promise<TaskRow>
   },

@@ -2,7 +2,7 @@ import { createStore, useStore } from 'zustand';
 import { useMemo } from 'react';
 import { api } from '@/api';
 import { dayKey, startOfWeek } from '@shared/dates';
-import type { AppSettings, PlanFilter, PlanRow } from '@shared/ipc-api';
+import type { AppSettings, PlanMove, PlanRow } from '@shared/ipc-api';
 
 /**
  * Состояние таймлайна планирования.
@@ -13,7 +13,6 @@ import type { AppSettings, PlanFilter, PlanRow } from '@shared/ipc-api';
  */
 interface PlanStoreState {
   rows: PlanRow[];
-  filter: PlanFilter;
   settings: AppSettings | null;
   /** Первый день показанного отрезка шкалы, всегда понедельник. */
   from: string;
@@ -21,7 +20,7 @@ interface PlanStoreState {
   error: string | null;
 
   load: () => Promise<void>;
-  setFilter: (patch: Partial<PlanFilter>) => Promise<void>;
+  move: (input: PlanMove) => Promise<void>;
   setFrom: (from: string) => void;
   setWeeks: (weeks: number) => Promise<void>;
   setPlan: (id: string, from: string | null, to: string | null) => Promise<void>;
@@ -59,13 +58,12 @@ function createPlan(projectId: string | null) {
 
     async function reload(): Promise<void> {
       const version = ++request;
-      const rows = await api().plan.list(get().filter);
+      const rows = await api().plan.list({ projectId, includeDone: true });
       if (version === request) set({ rows });
     }
 
     return {
       rows: [],
-      filter: { projectId, includeDone: false },
       settings: null,
       from: startOfWeek(dayKey(Date.now())),
       busy: false,
@@ -80,9 +78,9 @@ function createPlan(projectId: string | null) {
           await reload();
         }),
 
-      setFilter: (patch) =>
+      move: (input) =>
         guard(async () => {
-          set({ filter: { ...get().filter, ...patch } });
+          await api().plan.move(input);
           await reload();
         }),
 

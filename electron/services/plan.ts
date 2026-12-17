@@ -3,7 +3,8 @@ import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, tasks } from '../db/schema';
 import { tagsByTask } from './tags';
-import type { PlanFilter, PlanRow, TaskRow } from '../../src/shared/ipc-api';
+import type { PlanFilter, PlanMove, PlanRow, TaskRow } from '../../src/shared/ipc-api';
+import { matchesPlan } from '../../src/shared/plan';
 
 /**
  * Планирование задач на таймлайне (БТ1.13).
@@ -39,7 +40,13 @@ export function listPlan(filter: PlanFilter): PlanRow[] {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .innerJoin(clients, eq(projects.clientId, clients.id))
     .where(and(...conditions))
-    .orderBy(asc(clients.name), asc(projects.name), asc(tasks.boardOrder), asc(tasks.createdAt))
+    .orderBy(
+      asc(clients.name),
+      asc(projects.name),
+      asc(projects.id),
+      asc(tasks.planOrder),
+      asc(tasks.id)
+    )
     .all();
 
   const tags = tagsByTask(rows.map((row) => row.task.id));
@@ -51,8 +58,52 @@ export function listPlan(filter: PlanFilter): PlanRow[] {
     tags: tags.get(row.task.id) ?? []
   }));
 
-  // Готовые задачи по умолчанию не показываем: план — про то, что впереди.
-  return filter.includeDone ? cards : cards.filter((card) => card.status !== 'done');
+  return cards.filter((card) => matchesPlan(card, filter));
+}
+
+/**
+ * Перемещаем относительно другой задачи, а не индекса на экране.
+ * Скрытые фильтром и архивные строки сохраняют свои места. Сроки и порядок
+ * в канбане здесь не записываются даже при перемещении между статусами.
+ */
+export function movePlanRow({ id, targetId, placement, filter }: PlanMove): void {
+  if (placement !== 'before' && placement !== 'after') throw new Error('Неверная позиция');
+  const db = openDatabase();
+  db.transaction((tx) => {
+    const source = tx
+      .select({ projectId: tasks.projectId })
+      .from(tasks)
+      .innerJoin(projects, eq(tasks.projectId, projects.id))
+      .innerJoin(clients, eq(projects.clientId, clients.id))
+      .where(and(eq(tasks.id, id), isNull(projects.archivedAt), isNull(clients.archivedAt)))
+      .get();
+    if (!source) throw new Error('Проект задачи недоступен');
+
+    const rows = tx
+      .select()
+      .from(tasks)
+      .where(eq(tasks.projectId, source.projectId))
+      .orderBy(asc(tasks.planOrder), asc(tasks.id))
+      .all();
+    const visible = rows.filter((row) => row.archivedAt === null && matchesPlan(row, filter));
+    const moved = visible.find((row) => row.id === id);
+    if (!moved || !visible.some((row) => row.id === targetId)) {
+      throw new Error('Перемещать можно только видимые задачи одного проекта');
+    }
+    if (id === targetId) return;
+    const ordered = visible.filter((row) => row.id !== id);
+    const target = ordered.findIndex((row) => row.id === targetId);
+    ordered.splice(target + (placement === 'after' ? 1 : 0), 0, moved);
+    if (ordered.every((row, i) => row.id === visible[i]?.id)) return;
+
+    const replacements = new Map(visible.map((row, i) => [row.id, ordered[i]]));
+    rows.forEach((row, index) => {
+      const task = replacements.get(row.id) ?? row;
+      if (task.planOrder !== index) {
+        tx.update(tasks).set({ planOrder: index }).where(eq(tasks.id, task.id)).run();
+      }
+    });
+  });
 }
 
 /**

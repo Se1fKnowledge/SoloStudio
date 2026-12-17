@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { BoardPage } from '../board/BoardPage';
 
-/** Оба представления используют один набор данных и одни фильтры. */
+/** У доски и списка общие задачи и независимые условия отбора. */
 export function TasksPage(): ReactElement {
   return <BoardPage />;
 }

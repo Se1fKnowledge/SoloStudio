@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase, rawConnection } from '.';
 import { fixedPriceChecks } from './fixed-price.smoke';
+import { planningChecks } from './planning.smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -17,7 +18,7 @@ import {
 } from '../services/sessions';
 import { createTag, tagsBySession } from '../services/tags';
 import { listBoard, moveTask, setTaskTags } from '../services/board';
-import { listPlan, setTaskPlan } from '../services/plan';
+import { listPlan, movePlanRow, setTaskPlan } from '../services/plan';
 import { applyRateChange, listRateHistory, previewRateChange } from '../services/billing';
 import {
   financeSummary,
@@ -504,6 +505,16 @@ function backupChecks(): Record<string, unknown> {
   };
 
   writeFileSync(join(dir, 'not-json.json'), 'просто текст', 'utf8');
+  const oldPlan = readBackup(
+    variant('old-plan.json', (copy) => {
+      copy.schema -= 1;
+      for (const row of copy.tables.tasks ?? []) delete row.plan_order;
+    })
+  ).backup.tables.tasks ?? [];
+  const previousOrder = [...oldPlan].sort(
+    (a, b) => Number(a.board_order) - Number(b.board_order) || Number(a.created_at) - Number(b.created_at)
+  );
+  const oldPlanKept = oldPlan.length === 4 && previousOrder.every((row, i) => row.plan_order === i);
   const rejections = {
     notJson: rejected(join(dir, 'not-json.json')),
     future: rejected(variant('future.json', (copy) => (copy.schema += 1))),
@@ -551,6 +562,7 @@ function backupChecks(): Record<string, unknown> {
   };
   result.rejections = rejections;
   result.danglingRolledBack = danglingRolledBack;
+  result.oldPlanKept = oldPlanKept;
   result.roundTrip = { tagGone, same, snapshot: existsSync(snapshot) };
   result.ok =
     summary.counts['clients'] === 1 &&
@@ -558,6 +570,7 @@ function backupChecks(): Record<string, unknown> {
     summary.counts['reports'] === 2 &&
     Object.values(rejections).every(Boolean) &&
     danglingRolledBack &&
+    oldPlanKept &&
     tagGone &&
     same &&
     existsSync(snapshot);
@@ -816,6 +829,12 @@ export async function runCatalogSmokeTest(
       // учтённом времени.
       setTaskPlan(first.id, '2026-10-05', '2026-10-07');
       setTaskPlan(second.id, '2026-10-06', '2026-10-06');
+      movePlanRow({
+        id: second.id,
+        targetId: task.id,
+        placement: 'before',
+        filter: { projectId: project.id, includeDone: true }
+      });
 
       let badRangeRejected = false;
       try {
@@ -885,11 +904,13 @@ export async function runCatalogSmokeTest(
 
       // Независимость плана от факта: у задачи с планом нет ни одной рабочей
       // сессии, и наоборот — постановка в план её не завела (БТ1.13).
+      const plannedIds = new Set(planRows.filter((row) => row.plannedFrom).map((row) => row.id));
       const sessionsOfPlanned = listSessions(0, Date.now() + 365 * 24 * 60 * 60_000).filter(
-        (session) => session.taskId !== null && planned.length > 0 && session.taskId === planRows[0]?.id
+        (session) => session.taskId !== null && plannedIds.has(session.taskId)
       );
 
       report.planAfterRestart = planned;
+      report.planOrderAfterRestart = planRows.map((row) => row.title);
       report.unplanned = unplanned.sort();
       report.sessionsTouchedByPlan = sessionsOfPlanned.length;
 
@@ -982,6 +1003,10 @@ export async function runCatalogSmokeTest(
         tagged.tags[0]?.name === 'срочное' &&
         byTag.length === 1 &&
         byTag[0]?.title === 'Вторая' &&
+        planRows[0]?.title === 'Вторая' &&
+        planRows[1]?.title === 'Вёрстка главной страницы' &&
+        planRows[2]?.title === 'Первая' &&
+        planRows[3]?.title === 'Третья' &&
         planned.length === 2 &&
         planned[0] === 'Вторая: 2026-10-06..2026-10-06' &&
         planned[1] === 'Первая: 2026-10-05..2026-10-07' &&
@@ -1592,7 +1617,7 @@ export async function runRendererSmokeTest(
           plan:
             planText === null
               ? []
-              : ['показывать готовые', '2 нед.', '4 нед.', '8 нед.'].filter((p) =>
+              : ['скрыть готовые', 'только без дат', '2 нед.', '4 нед.', '8 нед.'].filter((p) =>
                   planText.includes(p)
                 )
         };
@@ -1725,6 +1750,7 @@ export async function runRendererSmokeTest(
         })()`
       );
       report.fixedPrice = fixedPriceChecks();
+      report.planning = await planningChecks(window);
     }
 
 
@@ -1772,7 +1798,7 @@ export async function runRendererSmokeTest(
       boardProbe.opened &&
       boardProbe.columns.length === 4 &&
       boardProbe.filters.length === 3 &&
-      boardProbe.plan.length === 4 &&
+      boardProbe.plan.length === 5 &&
       boardProbe.pages.length === 6 &&
       // На пустой базе вместо документа — объяснение, с чего начать.
       (boardProbe.preview?.found === true

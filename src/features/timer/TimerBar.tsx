@@ -7,7 +7,13 @@ import { formatClock } from '@shared/dates';
 import { ghostButton, okButton, plainButton, primaryButton } from '@shared/ui/Field';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
-import { NO_TARGET, TargetPicker, useTimeTargets, type Target } from './TargetPicker';
+import {
+  NO_TARGET,
+  TargetPicker,
+  fixedTarget,
+  type Target,
+  type TargetOptions
+} from './TargetPicker';
 
 /**
  * Бегущий счётчик. Вынесен в отдельный компонент, чтобы секундный тикер
@@ -32,10 +38,10 @@ function Elapsed({ session, paused }: { session: SessionView; paused: boolean })
  * он может поставить таймер на паузу сам, из-за простоя или перерыва, и
  * интерфейс должен это отражать, а не спорить.
  */
-export function TimerBar(): ReactElement {
+export function TimerBar({ options }: { options: TargetOptions }): ReactElement {
   const { timer, busy, start, pause, resume, stop, discard } = useTimer();
   const [target, setTarget] = useState<Target>(NO_TARGET);
-  const { options, fixedTask } = useTimeTargets(target.taskId);
+  const fixedTask = fixedTarget(options, target.taskId);
   const [note, setNote] = useState('');
   const [isBillable, setIsBillable] = useState(true);
 

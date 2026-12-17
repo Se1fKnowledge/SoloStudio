@@ -13,6 +13,7 @@ import type {
   TimerState,
   BoardFilter,
   PlanFilter,
+  PlanMove,
   Period,
   RateChangeInput,
   FinanceRange,
@@ -305,6 +306,7 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC.planList, (_event, filter: PlanFilter) => plan.listPlan(filter));
+  ipcMain.handle(IPC.planMove, (_event, input: PlanMove) => plan.movePlanRow(input));
   ipcMain.handle(IPC.planSet, (_event, id: string, from: string | null, to: string | null) =>
     plan.setTaskPlan(id, from, to)
   );

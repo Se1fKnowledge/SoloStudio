@@ -38,6 +38,7 @@ import { smallButton } from '@shared/ui/Field';
 import type { SessionInput, SessionView } from '@shared/ipc-api';
 import { stepOf, useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
+import { matchesTime, type TimeFilter } from './TimeFilters';
 import { TagDots } from '../tags/TagPicker';
 
 /** Сколько точек указатель должен пройти, чтобы это считалось перетаскиванием. */
@@ -55,7 +56,7 @@ const DRAG_THRESHOLD = 4;
  * край. Границы прилипают к выбранному шагу. Отрезок, перешедший через
  * полночь, в базе остаётся одной записью, а здесь рисуется двумя кусками.
  */
-export function WeekGrid(): ReactElement {
+export function WeekGrid({ filter }: { filter: TimeFilter }): ReactElement {
   const { sessions, timer, settings, weekStart, day, setWeek, setDay, setStep, saveSession } =
     useTimer();
 
@@ -73,13 +74,21 @@ export function WeekGrid(): ReactElement {
 
   const days = [0, 1, 2, 3, 4, 5, 6].map((offset) => addDays(weekStart, offset));
   const closed = sessions.filter((session) => session.endedAt !== null);
-  const active = timer?.active ?? null;
+  const visible = closed.filter((session) => matchesTime(session, filter));
+  const active = timer?.active && matchesTime(timer.active, filter) ? timer.active : null;
+  const filtered = !!(filter.projectId || filter.taskId);
+  const weekFrom = startOfDay(weekStart);
+  const weekTo = startOfDay(addDays(weekStart, 7));
+  const inWeek = (row: SessionView) =>
+    row.startedAt < weekTo && (row.endedAt === null || row.endedAt > weekFrom);
+  const weekRows = sessions.filter(inWeek);
+  const shown = weekRows.filter((row) => matchesTime(row, filter)).length;
   const today = useToday();
 
   // Первый показ открываем там, где на этой неделе есть работа: у кого-то
   // день начинается в шесть утра, у кого-то в полдень. Пусто — показываем
   // рабочее утро, а не пустую ночь.
-  const earliest = closed
+  const earliest = visible
     .filter((session) => days.includes(dayKey(session.startedAt)))
     .reduce(
       (min, session) => Math.min(min, minutesOfDay(session.startedAt)),
@@ -215,10 +224,18 @@ export function WeekGrid(): ReactElement {
         )}
 
         <span className="ml-auto text-sm text-ink-2">
-          за неделю {formatMinutes(weekMinutes)}
+          {filtered && `Показано ${shown} из ${weekRows.length} · `}
+          {filtered ? 'за всю неделю' : 'за неделю'} {formatMinutes(weekMinutes)}
           {` · ${weekAmount}`}
         </span>
       </header>
+      {filtered && shown === 0 && (
+        <p className="border-b border-line px-4 py-2 text-sm text-ink-2">
+          {weekRows.length
+            ? 'По выбранным условиям за неделю записей нет.'
+            : 'За эту неделю ничего не учтено.'}
+        </p>
+      )}
 
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-16 shrink-0 flex-col items-stretch gap-1 border-r border-line p-2">
@@ -285,7 +302,7 @@ export function WeekGrid(): ReactElement {
               // Отрезок, который сейчас тащат, рисуется по указателю, а не по
               // своим прежним границам.
               const pieces: { session: SessionView; slice: DaySlice }[] = [];
-              for (const session of closed) {
+              for (const session of visible) {
                 if (
                   gesture !== null &&
                   gesture.kind !== 'create' &&
@@ -558,9 +575,10 @@ function Block({
       {height >= 52 && (
         <span className="block truncate text-ink-3">
           {formatMinutes(session.minutes)}
-          {session.isBillable === 1 && (session.rateSource === 'fixed'
-            ? ' · фикс. цена за задачу'
-            : ` · ${formatMinor(session.amountMinor, session.currency)}`)}
+          {session.isBillable === 1 &&
+            (session.rateSource === 'fixed'
+              ? ' · фикс. цена за задачу'
+              : ` · ${formatMinor(session.amountMinor, session.currency)}`)}
           {session.isBillable === 0 && ' · не оплачивается'}
         </span>
       )}

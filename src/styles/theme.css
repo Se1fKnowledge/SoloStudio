@@ -412,7 +412,6 @@ option {
   gap: 9px;
   font-size: 12px;
   color: var(--ss-ink-2);
-  padding-bottom: 2px;
 }
 .task-filters label {
   gap: 7px;
@@ -422,12 +421,34 @@ option {
 .task-filters select {
   border: 1px solid var(--ss-line);
   background: var(--ss-surface);
-  max-width: 22%;
+  max-width: clamp(145px, 22vw, 320px);
   border-radius: 8px;
   padding: 6px 9px;
 }
 .task-filters select:hover {
   border-color: var(--ss-ink-3);
+}
+.time-filters select {
+  max-width: clamp(140px, 16vw, 255px);
+}
+button.plan-grip[draggable='true'] {
+  cursor: grab;
+}
+button.plan-grip[draggable='true']:active {
+  cursor: grabbing;
+}
+.task-filters select[data-active='true'],
+.task-search[data-active='true'] {
+  border-color: var(--ss-accent);
+  background: var(--ss-tint);
+  color: var(--ss-ink);
+}
+.task-filters label:has(input:checked) {
+  color: var(--ss-accent);
+}
+.task-filters option {
+  color: var(--ss-ink);
+  background: var(--ss-surface);
 }
 .task-filters span {
   color: var(--ss-ink-3);

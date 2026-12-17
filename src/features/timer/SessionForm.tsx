@@ -6,7 +6,7 @@ import { formatMinutes, minutesFromMs } from '@shared/timer-math';
 import { formatMinor, toInputValue } from '@shared/money';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
-import { NO_TARGET, TargetPicker, useTimeTargets, type Target } from './TargetPicker';
+import { NO_TARGET, TargetPicker, useTimeTargets, fixedTarget, type Target } from './TargetPicker';
 import { TagPicker } from '../tags/TagPicker';
 
 /**
@@ -45,7 +45,8 @@ export function SessionForm({
   const [target, setTarget] = useState<Target>(() =>
     initial === null ? NO_TARGET : { taskId: initial.taskId, projectId: initial.projectId }
   );
-  const { options, fixedTask } = useTimeTargets(target.taskId);
+  const options = useTimeTargets();
+  const fixedTask = fixedTarget(options, target.taskId);
   // При правке старого отрезка сохраняется его снимок, пока не сменили задачу.
   const sameTask = initial !== null && initial.taskId === target.taskId;
   const fixed = sameTask ? initial.rateSource === 'fixed' : fixedTask !== null;

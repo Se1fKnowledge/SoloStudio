@@ -1,7 +1,7 @@
 import { createStore, useStore } from 'zustand';
 import { useMemo } from 'react';
 import { api } from '@/api';
-import type { BoardCard, BoardFilter, TaskStatus } from '@shared/ipc-api';
+import type { BoardCard, TaskStatus } from '@shared/ipc-api';
 
 /**
  * Состояние канбан-доски.
@@ -13,12 +13,10 @@ import type { BoardCard, BoardFilter, TaskStatus } from '@shared/ipc-api';
  */
 interface BoardStoreState {
   cards: BoardCard[];
-  filter: BoardFilter;
   busy: boolean;
   error: string | null;
 
   load: () => Promise<void>;
-  setFilter: (patch: Partial<BoardFilter>) => Promise<void>;
   move: (id: string, status: TaskStatus, index: number) => Promise<void>;
   setBillable: (id: string, isBillable: boolean) => Promise<void>;
   setTags: (id: string, tagIds: string[]) => Promise<void>;
@@ -35,7 +33,7 @@ function message(cause: unknown): string {
 
 // Проектная вкладка не меняет фильтры и результаты общей страницы.
 function createBoard(projectId: string | null) {
-  return createStore<BoardStoreState>((set, get) => {
+  return createStore<BoardStoreState>((set) => {
     let request = 0;
     async function guard(action: () => Promise<void>): Promise<void> {
       set({ busy: true, error: null });
@@ -51,7 +49,7 @@ function createBoard(projectId: string | null) {
     async function reload(): Promise<void> {
       const version = ++request;
       const cards = await api().board.list({
-        projectId: get().filter.projectId,
+        projectId,
         tagId: null,
         billableOnly: false
       });
@@ -60,17 +58,10 @@ function createBoard(projectId: string | null) {
 
     return {
       cards: [],
-      filter: { projectId, tagId: null, billableOnly: false },
       busy: false,
       error: null,
 
       load: () => guard(reload),
-
-      setFilter: (patch) =>
-        guard(async () => {
-          set({ filter: { ...get().filter, ...patch } });
-          if ('projectId' in patch) await reload();
-        }),
 
       move: (id, status, index) =>
         guard(async () => {

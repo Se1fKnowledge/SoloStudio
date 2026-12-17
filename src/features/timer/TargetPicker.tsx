@@ -10,13 +10,13 @@ export interface Target {
 
 export const NO_TARGET: Target = { taskId: null, projectId: null };
 
-interface TargetOptions {
+export interface TargetOptions {
   tasks: TaskPickerRow[];
   projects: ProjectPickerRow[];
 }
 
 /** Форма использует цену из того же списка, из которого выбирается задача. */
-export function useTimeTargets(taskId: string | null) {
+export function useTimeTargets() {
   const [options, setOptions] = useState<TargetOptions>({ tasks: [], projects: [] });
   useEffect(() => {
     void Promise.all([api().tasks.listAll(), api().projects.listAll()])
@@ -24,8 +24,12 @@ export function useTimeTargets(taskId: string | null) {
       .catch(() => setOptions({ tasks: [], projects: [] }));
   }, []);
 
+  return options;
+}
+
+export function fixedTarget(options: TargetOptions, taskId: string | null) {
   const task = options.tasks.find((row) => row.id === taskId);
-  return { options, fixedTask: task?.fixedPriceMinor != null ? task : null };
+  return task?.fixedPriceMinor != null ? task : null;
 }
 
 /**

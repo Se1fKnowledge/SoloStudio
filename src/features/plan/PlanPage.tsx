@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type DragEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement
 } from 'react';
@@ -10,7 +11,15 @@ import { useToday } from '@/clock';
 import { addDays, daysBetween, shortDay, startOfWeek, weekdayShort } from '@shared/dates';
 import { formatMinutes } from '@shared/timer-math';
 import { smallButton } from '@shared/ui/Field';
-import { TASK_STATUS_RU, type PlanRow, type ProjectPickerRow } from '@shared/ipc-api';
+import {
+  TASK_STATUS_RU,
+  type PlanFilter,
+  type PlanRow,
+  type ProjectPickerRow
+} from '@shared/ipc-api';
+import { matchesPlan } from '@shared/plan';
+import { createScreenState } from '../../store/screenState';
+import { RowHandle, type RowDrop } from './RowHandle';
 import { usePlan, weeksOf } from '../../store/plan';
 import { TagDots } from '../tags/TagPicker';
 import { TaskForm } from '../catalog/forms';
@@ -27,6 +36,7 @@ const NAME_WIDTH = 224;
 /** Сколько точек указатель должен пройти, чтобы это считалось переносом. */
 const DRAG_THRESHOLD = 4;
 const RANGES = [2, 4, 8];
+const usePlanFilter = createScreenState<PlanFilter>({ projectId: null, includeDone: false });
 
 /**
  * Таймлайн планирования, он же диаграмма Ганта (БТ1.13).
@@ -42,20 +52,27 @@ const RANGES = [2, 4, 8];
  */
 export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
   const {
-    rows,
-    filter,
+    rows: all,
     settings,
     from,
     busy,
     error,
     load,
-    setFilter,
+    move,
     setFrom,
     setWeeks,
     setPlan,
     dismissError
   } = usePlan(lockedProjectId);
 
+  const [selected, select] = usePlanFilter(lockedProjectId);
+  const filter = { ...selected, projectId: lockedProjectId ?? selected.projectId };
+  const rows = all.filter((row) => matchesPlan(row, filter));
+  const emptyProject =
+    filter.projectId !== null && !all.some((row) => row.projectId === filter.projectId);
+  const filtered = !!(selected.projectId || !filter.includeDone || filter.undatedOnly);
+  const [draggedRow, setDraggedRow] = useState<PlanRow | null>(null);
+  const [drop, setDrop] = useState<RowDrop | null>(null);
   const [projects, setProjects] = useState<ProjectPickerRow[]>([]);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [adding, setAdding] = useState(false);
@@ -86,11 +103,38 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
 
   useEffect(() => {
     void load();
+    if (lockedProjectId) return;
     void api()
       .projects.listAll()
       .then(setProjects)
       .catch(() => setProjects([]));
-  }, [load]);
+  }, [load, lockedProjectId]);
+
+  function resetFilters(): void {
+    select({ projectId: null, includeDone: true, undatedOnly: false });
+  }
+
+  function cancelRowDrag(): void {
+    setDraggedRow(null);
+    setDrop(null);
+  }
+
+  function moveRow(target: RowDrop): void {
+    cancelRowDrag();
+    void move({ ...target, filter });
+  }
+
+  function rowTarget(event: DragEvent<HTMLDivElement>, row: PlanRow): RowDrop | null {
+    if (busy || draggedRow?.projectId !== row.projectId || draggedRow.id === row.id) return null;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const box = event.currentTarget.getBoundingClientRect();
+    return {
+      id: draggedRow.id,
+      targetId: row.id,
+      placement: event.clientY < box.top + box.height / 2 ? 'before' : 'after'
+    };
+  }
 
   /** Какой день шкалы под указателем. */
   function dayAt(taskId: string, clientX: number): string {
@@ -158,8 +202,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
   const items = rows.map((row, index) => {
     const group = `${row.clientName} · ${row.projectName}`;
     const previous = rows[index - 1];
-    const same =
-      previous !== undefined && `${previous.clientName} · ${previous.projectName}` === group;
+    const same = previous?.projectId === row.projectId;
     return { row, header: same ? null : group };
   });
 
@@ -179,15 +222,13 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="task-filters">
         {lockedProjectId === undefined && (
           <select
             aria-label="Проект на плане"
-            className="w-64 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+            data-active={!!filter.projectId}
             value={filter.projectId ?? ''}
-            onChange={(event) =>
-              void setFilter({ projectId: event.target.value === '' ? null : event.target.value })
-            }
+            onChange={(event) => select({ ...filter, projectId: event.target.value || null })}
           >
             <option value="">все проекты</option>
             {projects.map((project) => (
@@ -198,18 +239,38 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
           </select>
         )}
 
-        <label className="flex items-center gap-2 text-sm text-ink-2">
+        <label>
           <input
             type="checkbox"
-            checked={filter.includeDone}
-            onChange={(event) => void setFilter({ includeDone: event.target.checked })}
+            checked={!filter.includeDone}
+            onChange={(event) => select({ ...selected, includeDone: !event.target.checked })}
           />
-          показывать готовые
+          скрыть готовые
         </label>
-
-        <button className="task-primary" onClick={() => setAdding(true)}>
+        <label>
+          <input
+            type="checkbox"
+            checked={!!filter.undatedOnly}
+            onChange={(event) => select({ ...selected, undatedOnly: event.target.checked })}
+          />
+          только без дат
+        </label>
+        {filtered && (
+          <button className="text-accent" onClick={resetFilters}>
+            Сбросить
+          </button>
+        )}
+        <span aria-live="polite">
+          Показано {rows.length} из {all.length}
+        </span>
+        <button className="task-primary ml-auto" onClick={() => setAdding(true)}>
           Новая задача
         </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-ink-3">
+          Перетащите строку за ручку слева или используйте ↑ и ↓
+        </span>
         <div className="ml-auto flex items-center gap-2">
           <button className={smallButton} onClick={() => setFrom(addDays(from, -7))}>
             ← неделя
@@ -265,13 +326,25 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
             ))}
           </div>
 
-          {rows.length === 0 && (
-            <p className="px-4 py-10 text-center text-sm text-ink-3">
-              Задач нет. Заведите их на доске или в справочнике — здесь они расставляются по дням.
+          {rows.length === 0 && !busy && !error && (
+            <p className="sticky left-0 w-fit max-w-full px-4 py-10 text-sm text-ink-3">
+              {emptyProject ? (
+                'В этом проекте пока нет задач. Нажмите «Новая задача», чтобы добавить первую.'
+              ) : all.length === 0 ? (
+                'Задач пока нет. Нажмите «Новая задача», чтобы начать планирование.'
+              ) : (
+                <>
+                  По выбранным условиям задач нет.{' '}
+                  <button className="text-accent" onClick={resetFilters}>
+                    Сбросить фильтры
+                  </button>
+                </>
+              )}
             </p>
           )}
 
-          {items.map(({ row, header }) => {
+          {items.map(({ row, header }, index) => {
+            const placement = drop?.targetId === row.id ? drop.placement : null;
             return (
               <div key={row.id}>
                 {header !== null && (
@@ -280,21 +353,49 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                   </div>
                 )}
 
-                <div className="flex border-b border-line last:border-b-0 hover:bg-surface-2/40">
-                  <div className="sticky left-0 z-20 w-56 shrink-0 border-r border-line bg-surface px-3 py-2">
-                    <div className="flex items-center gap-1.5">
-                      <TagDots tags={row.tags} />
-                      <button
-                        className="min-w-0 flex-1 truncate text-left text-sm hover:text-accent"
-                        title={row.title}
-                        onClick={() => setEditing(row)}
-                      >
-                        {row.title}
-                      </button>
-                    </div>
-                    <div className="text-[11px] text-ink-3">
-                      {TASK_STATUS_RU[row.status]}
-                      {row.estimateMinutes !== null && ` · ${formatMinutes(row.estimateMinutes)}`}
+                <div
+                  className={`relative flex border-b border-line hover:bg-surface-2/40 ${draggedRow?.id === row.id ? 'opacity-50' : ''}`}
+                  data-plan-row={row.id}
+                  onDragOver={(event) => setDrop(rowTarget(event, row))}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      setDrop(null);
+                  }}
+                  onDrop={(event) => {
+                    const target = rowTarget(event, row);
+                    if (target) moveRow(target);
+                    else cancelRowDrag();
+                  }}
+                >
+                  {placement && (
+                    <span
+                      className={`pointer-events-none absolute inset-x-0 z-30 h-0.5 bg-accent ${placement === 'before' ? 'top-0' : 'bottom-0'}`}
+                    />
+                  )}
+                  <div className="sticky left-0 z-20 flex w-56 shrink-0 items-center gap-1 border-r border-line bg-surface pl-1 pr-3">
+                    <RowHandle
+                      rows={rows}
+                      index={index}
+                      busy={busy}
+                      onStart={setDraggedRow}
+                      onCancel={cancelRowDrag}
+                      onMove={moveRow}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <TagDots tags={row.tags} />
+                        <button
+                          className="min-w-0 flex-1 truncate text-left text-sm hover:text-accent"
+                          title={row.title}
+                          onClick={() => setEditing(row)}
+                        >
+                          {row.title}
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-ink-3">
+                        {TASK_STATUS_RU[row.status]}
+                        {row.estimateMinutes !== null && ` · ${formatMinutes(row.estimateMinutes)}`}
+                      </div>
                     </div>
                   </div>
 
@@ -388,9 +489,10 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
           allowProjectChoice={!lockedProjectId}
           initial={null}
           onSaved={(saved) => {
-            void setFilter({
-              projectId: filter.projectId ? saved.projectId : null,
-              includeDone: filter.includeDone || saved.status === 'done'
+            select({
+              projectId: selected.projectId ? saved.projectId : null,
+              includeDone: filter.includeDone || saved.status === 'done',
+              undatedOnly: filter.undatedOnly && !saved.plannedFrom
             });
           }}
           onClose={() => {

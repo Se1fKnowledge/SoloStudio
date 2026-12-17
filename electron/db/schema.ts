@@ -157,6 +157,8 @@ export const tasks = sqliteTable(
     plannedTo: text('planned_to'),
     /** Порядок карточки внутри колонки доски. */
     boardOrder: integer('board_order').notNull().default(0),
+    /** Позиция строки Ганта внутри проекта, независимо от статуса и дат. */
+    planOrder: integer('plan_order').notNull().default(0),
     createdAt: integer('created_at').notNull(),
     archivedAt: integer('archived_at')
   },

@@ -98,6 +98,7 @@ export interface TaskRow {
   plannedFrom: string | null;
   plannedTo: string | null;
   boardOrder: number;
+  planOrder: number;
   createdAt: number;
   archivedAt: number | null;
 }
@@ -602,6 +603,14 @@ export interface PlanFilter {
   projectId: string | null;
   /** Готовые задачи по умолчанию скрыты: план — про то, что впереди. */
   includeDone: boolean;
+  undatedOnly?: boolean;
+}
+
+export interface PlanMove {
+  id: string;
+  targetId: string;
+  placement: 'before' | 'after';
+  filter: PlanFilter;
 }
 
 // ─────────────────────────────────────────────── таймер и учтённое время
@@ -789,6 +798,7 @@ export interface SoloStudioApi {
   };
   plan: {
     list(filter: PlanFilter): Promise<PlanRow[]>;
+    move(input: PlanMove): Promise<void>;
     /** Обе границы включительные; null в обеих — снять с плана. */
     set(id: string, from: string | null, to: string | null): Promise<TaskRow>;
   };
@@ -895,6 +905,7 @@ export const IPC = {
   overviewEarningsByTask: 'overview:earnings-by-task',
   overviewCompleteProject: 'overview:complete-project',
   planList: 'plan:list',
+  planMove: 'plan:move',
   planSet: 'plan:set',
   boardList: 'board:list',
   boardMove: 'board:move',
