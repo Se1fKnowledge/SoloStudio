@@ -1,10 +1,11 @@
-import { tagsByTask } from './tags';
+import { clientEarnings } from '../../src/shared/client-profile';
+import { tagsByOwner, tagsByTask } from './tags';
 import { fixedTaskEarnings, taskTimeCharges } from './fixed-earnings';
 import { sumByCurrency } from '../../src/shared/money';
-import { dayKey, startOfDay } from '../../src/shared/dates';
+import { dayKey, startOfDay, endOfDay, isCalendarDay } from '../../src/shared/dates';
 import { and, asc, eq, exists, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clientTags, clients, projects, tags, tasks, workSessions } from '../db/schema';
+import { clients, projects, tasks, workSessions } from '../db/schema';
 import type {
   ReportTotal,
   ActivityRow,
@@ -14,8 +15,7 @@ import type {
   Period,
   ProjectCard,
   ProjectDetail,
-  ProjectRow,
-  TagRow
+  ProjectRow
 } from '../../src/shared/ipc-api';
 
 /**
@@ -33,6 +33,11 @@ import type {
 
 /** Границы периода в миллисекундах. `null` — без ограничения. */
 export function periodBounds(period: Period, now = Date.now()): { from: number; to: number } {
+  if (typeof period !== 'string') {
+    if (!isCalendarDay(period.from) || !isCalendarDay(period.to) || period.from > period.to)
+      throw new Error('Проверьте границы периода');
+    return { from: startOfDay(period.from), to: endOfDay(period.to) };
+  }
   const today = dayKey(now);
   const year = today.slice(0, 4);
   const month = Number(today.slice(5, 7));
@@ -46,13 +51,14 @@ export function periodBounds(period: Period, now = Date.now()): { from: number; 
 }
 
 interface Totals {
+  minutesByCurrency: Map<string, number>;
   minutes: number;
   totals: ReportTotal[];
   lastActivityAt: number | null;
 }
 
 function emptyTotals(): Totals {
-  return { minutes: 0, totals: [], lastActivityAt: null };
+  return { minutesByCurrency: new Map(), minutes: 0, totals: [], lastActivityAt: null };
 }
 
 /**
@@ -80,6 +86,7 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
     if (row.projectId === null) continue;
     const value = result.get(row.projectId) ?? emptyTotals();
     value.minutes += Number(row.minutes) || 0;
+    value.minutesByCurrency.set(row.currency, Number(row.minutes) || 0);
     value.totals.push({ currency: row.currency, amountMinor: Number(row.amount) || 0 });
     value.lastActivityAt = Math.max(value.lastActivityAt ?? 0, Number(row.last)) || null;
     result.set(row.projectId, value);
@@ -88,32 +95,6 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
     const value = result.get(projectId) ?? emptyTotals();
     value.totals = sumByCurrency([...value.totals, { currency, amountMinor }]);
     result.set(projectId, value);
-  }
-  return result;
-}
-
-function tagsFor(table: typeof clientTags, ids: string[]): Map<string, TagRow[]> {
-  const result = new Map<string, TagRow[]>();
-  if (ids.length === 0) return result;
-
-  const db = openDatabase();
-  const rows = db
-    .select({
-      ownerId: table.clientId,
-      id: tags.id,
-      name: tags.name,
-      colour: tags.colour
-    })
-    .from(table)
-    .innerJoin(tags, eq(table.tagId, tags.id))
-    .where(inArray(table.clientId, ids))
-    .orderBy(asc(tags.name))
-    .all();
-
-  for (const row of rows) {
-    const list = result.get(row.ownerId) ?? [];
-    list.push({ id: row.id, name: row.name, colour: row.colour });
-    result.set(row.ownerId, list);
   }
   return result;
 }
@@ -132,9 +113,30 @@ export function listClientCards(period: Period): ClientCard[] {
 
   const projectRows = db.select().from(projects).where(isNull(projects.archivedAt)).all();
   const totals = totalsByProject(from, to);
-  const tagMap = tagsFor(
-    clientTags,
+  const tagMap = tagsByOwner(
+    'client',
     clientRows.map((row) => row.id)
+  );
+
+  const lastTasks = new Map(
+    db
+      .select({
+        clientId: projects.clientId,
+        stamp: sql<number>`max(${tasks.createdAt})`
+      })
+      .from(tasks)
+      .innerJoin(projects, eq(projects.id, tasks.projectId))
+      .where(
+        and(
+          isNull(tasks.archivedAt),
+          isNull(projects.archivedAt),
+          gte(tasks.createdAt, from),
+          lte(tasks.createdAt, to)
+        )
+      )
+      .groupBy(projects.clientId)
+      .all()
+      .map((row) => [row.clientId, row.stamp])
   );
 
   return clientRows.map((client) => {
@@ -144,16 +146,28 @@ export function listClientCards(period: Period): ClientCard[] {
       const value = totals.get(project.id);
       if (!value) continue;
       sums.minutes += value.minutes;
+      for (const [code, minutes] of value.minutesByCurrency) {
+        sums.minutesByCurrency.set(code, (sums.minutesByCurrency.get(code) ?? 0) + minutes);
+      }
       sums.totals.push(...value.totals);
       sums.lastActivityAt = Math.max(sums.lastActivityAt ?? 0, value.lastActivityAt ?? 0) || null;
     }
 
+    const earnings = sumByCurrency(sums.totals);
+    // Время учитываем целиком, в том числе неоплачиваемое. Каждая валюта
+    // сравнивается только с её собственными минутами за выбранный период.
+    const hourly = earnings.flatMap(({ currency, amountMinor }) => {
+      const minutes = sums.minutesByCurrency.get(currency) ?? 0;
+      return minutes ? [{ currency, amountMinor: Math.round((amountMinor * 60) / minutes) }] : [];
+    });
     return {
       ...client,
+      lastTaskAt: lastTasks.get(client.id) ?? null,
+      hourly,
       projectsCount: own.length,
       activeProjectsCount: own.filter((project) => project.completedAt === null).length,
       minutes: sums.minutes,
-      totals: sumByCurrency(sums.totals),
+      totals: earnings,
       lastActivityAt: sums.lastActivityAt,
       tags: tagMap.get(client.id) ?? []
     };
@@ -178,7 +192,7 @@ export function clientDetail(id: string, period: Period): ClientDetail {
 
   return {
     ...client,
-    tags: tagsFor(clientTags, [id]).get(id) ?? [],
+    tags: tagsByOwner('client', [id]).get(id) ?? [],
     projects: own.map((project) => {
       const value = totals.get(project.id) ?? emptyTotals();
       return {
@@ -195,39 +209,31 @@ export function clientDetail(id: string, period: Period): ClientDetail {
 
 /** Доли клиентов в заработке за период — для круговой диаграммы. */
 export function earningsByClient(period: Period): EarningSlice[] {
-  const cards = listClientCards(period);
-  return cards
-    .flatMap((card) =>
-      card.totals
-        .filter((row) => row.amountMinor > 0)
-        .map((row) => ({
-          id: card.id,
-          label: card.name,
-          ...row,
-          minutes: card.minutes
-        }))
-    )
-    .sort((a, b) => b.amountMinor - a.amountMinor);
+  return clientEarnings(listClientCards(period));
 }
 
 /** Активность по дням за период: сколько часов и денег вышло в каждый день. */
-export function activityByDay(period: Period, clientId: string | null): ActivityRow[] {
+export function activityByDay(period: Period, clientId: string | string[] | null): ActivityRow[] {
   const db = openDatabase();
   const { from, to } = periodBounds(period);
 
+  const selected = clientId === null ? null : Array.isArray(clientId) ? clientId : [clientId];
+  if (selected?.length === 0) return [];
   const rows = db
-    .select({
-      session: workSessions,
-      clientId: projects.clientId
-    })
+    .select({ session: workSessions })
     .from(workSessions)
     .leftJoin(projects, eq(workSessions.projectId, projects.id))
-    .where(and(gte(workSessions.startedAt, from), lte(workSessions.startedAt, to)))
+    .where(
+      and(
+        gte(workSessions.startedAt, from),
+        lte(workSessions.startedAt, to),
+        selected ? inArray(projects.clientId, selected) : undefined
+      )
+    )
     .all();
 
   const byDay = new Map<string, ActivityRow>();
   for (const row of rows) {
-    if (clientId !== null && row.clientId !== clientId) continue;
     const key = dayKey(row.session.startedAt);
 
     const entry: ActivityRow = byDay.get(key) ?? { day: key, minutes: 0, totals: [], sessions: 0 };
@@ -262,6 +268,7 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
 
   const ids = rows.map((row) => row.project.id);
   const bounds = workBounds(ids);
+  const tagMap = tagsByOwner('project', ids);
 
   return rows.map((row) => {
     const value = totals.get(row.project.id) ?? emptyTotals();
@@ -270,6 +277,7 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
     return {
       ...(row.project as ProjectRow),
       clientName: row.clientName,
+      tags: tagMap.get(row.project.id) ?? [],
       minutes: value.minutes,
       totals: value.totals,
       /** Оплачиваемый ли проект: у него есть ставка или фиксированная сумма. */
@@ -380,6 +388,7 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
   return {
     ...(row.project as ProjectRow),
     clientName: row.clientName,
+    tags: tagsByOwner('project', [id]).get(id) ?? [],
     minutes,
     totals: sumByCurrency(totals),
     tasks: taskRows.map((task) => ({
@@ -417,15 +426,4 @@ export function setProjectCompleted(id: string, completed: boolean): ProjectRow 
   const row = db.select().from(projects).where(eq(projects.id, id)).get();
   if (!row) throw new Error('Проект не найден');
   return row as ProjectRow;
-}
-
-/** Заменить теги клиента. */
-export function setClientTags(id: string, tagIds: string[]): void {
-  const db = openDatabase();
-  db.transaction((tx) => {
-    tx.delete(clientTags).where(eq(clientTags.clientId, id)).run();
-    for (const tagId of [...new Set(tagIds)]) {
-      tx.insert(clientTags).values({ clientId: id, tagId }).run();
-    }
-  });
 }

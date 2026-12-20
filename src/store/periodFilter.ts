@@ -1,22 +1,33 @@
 import { useMemo } from 'react';
-import type { FinanceRange } from '@shared/ipc-api';
-import { rangeFor, type PeriodPreset } from '@shared/periods';
+import type { FinanceRange, Period } from '@shared/ipc-api';
+import { rangeFor, shiftRange, type PeriodPreset } from '@shared/periods';
 import { createScreenState } from './screenState';
 
-const usePeriodChoice = createScreenState<{ preset: PeriodPreset; custom: FinanceRange | null }>({
-  preset: 'month',
-  custom: null
-});
+type Choice = { preset: PeriodPreset; fixed: FinanceRange | null };
+const usePeriodChoice = createScreenState<Choice>({ preset: 'month', fixed: null });
 
-/** У каждого экрана свой период. Относительные даты следуют за рабочим днём. */
+/** Только текущий период следует за сменой дня. Сдвинутые диапазоны остаются на месте. */
 export function usePeriodFilter(scope: string, today: string) {
-  const [{ preset, custom }, change] = usePeriodChoice(scope);
-  const range = useMemo(() => custom ?? rangeFor(preset, today), [custom, preset, today]);
+  const [{ preset, fixed }, change] = usePeriodChoice(scope);
+  const unit = preset === 'all' || preset === 'custom' ? 'month' : preset;
+  const range = useMemo(() => fixed ?? rangeFor(unit, today), [fixed, unit, today]);
+  const period: Period = preset === 'all' ? 'all' : range;
+
+  function move(direction: -1 | 1): void {
+    if (preset === 'all') return;
+    const shifted = shiftRange(preset, range, direction);
+    if (preset !== 'custom' && shifted.from === rangeFor(preset, today).from) {
+      change({ preset, fixed: null });
+    } else change({ preset, fixed: shifted });
+  }
   return {
     preset,
     range,
-    setRange: (value: FinanceRange) => change({ preset: 'custom', custom: value }),
-    choose: (value: PeriodPreset) =>
-      change({ preset: value, custom: value === 'custom' ? range : null })
+    period,
+    move,
+    shifted: !!fixed,
+    setRange: (value: FinanceRange) => change({ preset: 'custom', fixed: value }),
+    choose: (value: Exclude<PeriodPreset, 'custom'>) => change({ preset: value, fixed: null })
   };
 }
+export type PeriodFilter = ReturnType<typeof usePeriodFilter>;

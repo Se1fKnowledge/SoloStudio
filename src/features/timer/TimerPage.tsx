@@ -14,7 +14,7 @@ type View = 'grid' | 'list';
 const useView = createScreenState<View>('grid');
 const useTimeFilter = createScreenState(allTime);
 
-/** Экран учёта времени: таймер, сетка недели или список дня, разбор незакрытой сессии. */
+/** Экран учёта времени: таймер, сетка недели или список отрезков, разбор незакрытой сессии. */
 export function TimerPage(): ReactElement {
   const { day, error, notice, dismissError, dismissNotice } = useTimer();
   const [view, setView] = useView();
@@ -55,7 +55,7 @@ export function TimerPage(): ReactElement {
           </button>
           <button aria-pressed={view === 'list'} onClick={() => setView('list')}>
             <Icon name="list" />
-            Список за день
+            Список отрезков
           </button>
         </div>
         <TimeFilters options={options} filter={filter} onChange={setFilter} />

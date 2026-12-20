@@ -7,6 +7,7 @@ import { openDatabase, rawConnection } from '.';
 import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
 import { clientChecks } from './clients.smoke';
+import { navigationChecks } from './navigation.smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -17,7 +18,7 @@ import {
   listSessions,
   updateSession
 } from '../services/sessions';
-import { createTag, tagsBySession } from '../services/tags';
+import { saveTag, tagsBySession } from '../services/tags';
 import { listBoard, moveTask, setTaskTags } from '../services/board';
 import { listPlan, movePlanRow, setTaskPlan } from '../services/plan';
 import { applyRateChange, listRateHistory, previewRateChange } from '../services/billing';
@@ -554,7 +555,7 @@ function backupChecks(): Record<string, unknown> {
 
   // Обратный ход: всё, что появилось после копии, после загрузки исчезает,
   // а остальное совпадает строка в строку.
-  createTag('после копии');
+  saveTag('session', null, { name: 'после копии', colour: '#8b96ff', outlined: false });
   const { snapshot } = importBackup(readBackup(path).backup);
   const tagGone = !rawConnection()
     .prepare("SELECT 1 FROM tags WHERE name = 'после копии'")
@@ -729,7 +730,7 @@ export async function runCatalogSmokeTest(
         avatar:
           'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
         links: 'https://example.com/repo\nhttps://example.com/макеты',
-        tagIds: [createTag('постоянный').id]
+        tagIds: [saveTag('client', null, { name: 'постоянный', colour: '#8b96ff', outlined: false }).id]
       });
       const project = catalog.createProject({
         clientId: client.id,
@@ -797,7 +798,7 @@ export async function runCatalogSmokeTest(
       // «Третью» поднимаем в начало колонки, «Первую» уводим в работу.
       moveTask(third.id, 'todo', 0);
       moveTask(first.id, 'doing', 0);
-      setTaskTags(second.id, [createTag('срочное').id]);
+      setTaskTags(second.id, [saveTag('task', null, { name: 'срочное', colour: '#8b96ff', outlined: false }).id]);
 
       report.clientId = client.id;
       report.projectId = project.id;
@@ -1081,11 +1082,11 @@ const IDLE_MS = 5 * 60_000;
 function editingChecks(sessionId: string, projectId: string | null): Record<string, unknown> {
   const result: Record<string, unknown> = { ok: false };
 
-  const first = createTag('созвон');
-  const second = createTag('  Созвон ');
+  const first = saveTag('session', null, { name: 'созвон', colour: '#8b96ff', outlined: false });
+  const second = saveTag('session', null, { name: '  Созвон ', colour: '#8b96ff', outlined: false });
   result.sameTagReused = first.id === second.id;
 
-  const other = createTag('правки');
+  const other = saveTag('session', null, { name: 'правки', colour: '#8b96ff', outlined: false });
   const before = getSessionById(sessionId);
   if (before === undefined) throw new Error('Отрезок для правки не найден');
 
@@ -1693,6 +1694,7 @@ export async function runRendererSmokeTest(
           await wait(() => modal()?.querySelector('select')?.value, 'новый клиент выбран');
           await save();
           await wait(() => modal()?.querySelector('select')?.value, 'новый проект выбран');
+          await click('Новый тег', modal());
           enter(modal().querySelector('[aria-label="Новый тег"]'), 'Дизайн');
           await click('Добавить тег', modal());
           await save();
@@ -1761,6 +1763,7 @@ export async function runRendererSmokeTest(
       report.fixedPrice = fixedPriceChecks();
       report.planning = await planningChecks(window);
       report.clients = await clientChecks(window);
+      report.navigation = await navigationChecks(window);
     }
 
 

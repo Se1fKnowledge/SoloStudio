@@ -5,6 +5,8 @@ import { IPC, type AppInfo } from '../src/shared/ipc-api';
 import { externalUrl } from '../src/shared/client-profile';
 import type {
   AppSettings,
+  TagScope,
+  TagInput,
   ClientInput,
   ProjectInput,
   RecoveryAction,
@@ -294,7 +296,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.overviewEarningsByClient, (_event, period: Period) =>
     overview.earningsByClient(period)
   );
-  ipcMain.handle(IPC.overviewActivity, (_event, period: Period, clientId: string | null) =>
+  ipcMain.handle(IPC.overviewActivity, (_event, period: Period, clientId: string | string[] | null) =>
     overview.activityByDay(period, clientId)
   );
   ipcMain.handle(IPC.overviewProjects, (_event, period: Period, clientId: string | null) =>
@@ -327,8 +329,11 @@ function registerIpcHandlers(): void {
     board.setTaskTags(id, tagIds)
   );
 
-  ipcMain.handle(IPC.tagsList, () => tags.listTags());
-  ipcMain.handle(IPC.tagsCreate, (_event, name: string) => tags.createTag(name));
+  ipcMain.handle(IPC.tagsList, (_event, scope: TagScope) => tags.listTags(scope));
+  ipcMain.handle(IPC.tagsSave, (_event, scope: TagScope, id: string | null, input: TagInput) =>
+    tags.saveTag(scope, id, input)
+  );
+  ipcMain.handle(IPC.tagsRemove, (_event, scope: TagScope, id: string) => tags.removeTag(scope, id));
 
   // ── таймер. Каждая операция возвращает полное состояние ──
   ipcMain.handle(IPC.timerState, () => timerState());

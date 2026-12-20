@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { splitLegacyTags } from './tag-scopes';
 import * as schema from './schema';
 
 export type Db = BetterSQLite3Database<typeof schema>;
@@ -63,6 +64,7 @@ export function openDatabase(): Db {
     );
   }
   migrate(db, { migrationsFolder: folder });
+  splitLegacyTags(connection);
 
   return db;
 }

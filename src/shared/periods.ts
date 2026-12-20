@@ -1,52 +1,59 @@
-import { addDays, startOfWeek } from './dates';
+import { Temporal } from '@js-temporal/polyfill';
 import type { FinanceRange } from './ipc-api';
 
-/**
- * Периоды, которые спецификация называет и для денег (БТ3.3), и для отчётов
- * клиенту (БТ4): день, неделя, месяц, год и произвольный.
- *
- * Один модуль на оба экрана: «месяц» на «Деньгах» и «месяц» в отчёте обязаны
- * давать одни и те же границы, иначе суммы на двух экранах разойдутся.
- */
-export type PeriodPreset = 'day' | 'week' | 'month' | 'year' | 'custom';
-
-export const PERIOD_PRESETS: PeriodPreset[] = ['day', 'week', 'month', 'year', 'custom'];
-
-export const PERIOD_PRESET_RU: Record<PeriodPreset, string> = {
+export const PERIOD_PRESET_RU = {
   day: 'день',
   week: 'неделя',
   month: 'месяц',
+  quarter: 'квартал',
   year: 'год',
+  all: 'всё время',
   custom: 'свой период'
+} as const;
+export type PeriodPreset = keyof typeof PERIOD_PRESET_RU;
+export const PERIOD_PRESETS = Object.keys(PERIOD_PRESET_RU) as PeriodPreset[];
+export type CalendarUnit = Exclude<PeriodPreset, 'custom' | 'all'>;
+const step = {
+  day: { days: 1 },
+  week: { weeks: 1 },
+  month: { months: 1 },
+  quarter: { months: 3 },
+  year: { years: 1 }
 };
 
-/** Границы периода по выбранной кнопке. Свой период задаётся руками. */
-export function rangeFor(preset: PeriodPreset, today: string): FinanceRange {
-  if (preset === 'day') return { from: today, to: today };
-  if (preset === 'week') {
-    const start = startOfWeek(today);
-    return { from: start, to: addDays(start, 6) };
+/** Календарные границы включительны. Переход на летнее время не меняет число дней. */
+export function rangeFor(unit: CalendarUnit, day: string): FinanceRange {
+  let start = Temporal.PlainDate.from(day);
+  switch (unit) {
+    case 'week':
+      start = start.subtract({ days: start.dayOfWeek - 1 });
+      break;
+    case 'month':
+      start = start.with({ day: 1 });
+      break;
+    case 'quarter':
+      start = start.with({ day: 1, month: 1 + 3 * Math.floor((start.month - 1) / 3) });
+      break;
+    case 'year':
+      start = start.with({ day: 1, month: 1 });
+      break;
   }
-  if (preset === 'year') {
-    const year = today.slice(0, 4);
-    return { from: `${year}-01-01`, to: `${year}-12-31` };
-  }
-  if (preset === 'month') {
-    return { from: `${today.slice(0, 7)}-01`, to: lastDayOfMonth(today) };
-  }
-  return { from: today, to: today };
+  return { from: start.toString(), to: start.add(step[unit]).subtract({ days: 1 }).toString() };
 }
 
-/**
- * Последний день месяца.
- *
- * Для выборок хватило бы и «тридцать первого» — даты сравниваются строками,
- * — но в отчёте клиенту период печатается, и «по 31 ноября» там выглядело бы
- * ошибкой.
- */
-export function lastDayOfMonth(day: string): string {
-  const year = Number(day.slice(0, 4));
-  const month = Number(day.slice(5, 7));
-  const last = new Date(year, month, 0).getDate();
-  return `${day.slice(0, 7)}-${String(last).padStart(2, '0')}`;
+export function shiftRange(
+  unit: Exclude<PeriodPreset, 'all'>,
+  range: FinanceRange,
+  direction: -1 | 1
+): FinanceRange {
+  const start = Temporal.PlainDate.from(range.from);
+  if (unit === 'custom') {
+    const days = direction * (start.until(range.to).days + 1);
+    return {
+      from: start.add({ days }).toString(),
+      to: Temporal.PlainDate.from(range.to).add({ days }).toString()
+    };
+  }
+  const next = direction === -1 ? start.subtract(step[unit]) : start.add(step[unit]);
+  return rangeFor(unit, next.toString());
 }

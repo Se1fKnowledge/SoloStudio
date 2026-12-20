@@ -1,126 +1,129 @@
-import { asc, eq, inArray } from 'drizzle-orm';
-import { openDatabase } from '../db';
-import { sessionTags, taskTags, tags } from '../db/schema';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { openDatabase, type Db } from '../db';
+import { clientTags, projectTags, sessionTags, taskTags, tags } from '../db/schema';
 import { newId } from './ids';
-import type { TagRow } from '../../src/shared/ipc-api';
+import { TAG_SCOPES, type TagInput, type TagRow, type TagScope } from '../../src/shared/ipc-api';
 
-/**
- * Теги (БТ1.9, БТ2.8).
- *
- * Тег заводится по имени и переиспользуется: список тегов должен оставаться
- * коротким, иначе он перестаёт помогать. Поэтому создание идёт «найти или
- * завести», а не «завести ещё один с тем же именем».
- */
+const fields = {
+  id: tags.id,
+  name: tags.name,
+  colour: tags.colour,
+  outlined: sql<boolean>`${tags.outlined}`.mapWith(Boolean)
+};
 
-const PALETTE = [
-  '#8b96ff',
-  '#3fc98a',
-  '#e0a53f',
-  '#f2707f',
-  '#5bc0de',
-  '#c08bff',
-  '#d98f5a',
-  '#7ac74f'
-];
+function active(scope: TagScope) {
+  if (!TAG_SCOPES.includes(scope)) throw new Error('Неизвестный каталог тегов');
+  return and(eq(tags.scope, scope), isNull(tags.archivedAt));
+}
 
-export function listTags(): TagRow[] {
-  const db = openDatabase();
-  return db
-    .select({ id: tags.id, name: tags.name, colour: tags.colour })
+export function listTags(scope: TagScope): TagRow[] {
+  return openDatabase()
+    .select(fields)
     .from(tags)
+    .where(active(scope))
     .orderBy(asc(tags.name))
     .all();
 }
 
-/** Найти тег по имени или завести новый. Регистр и лишние пробелы не важны. */
-export function createTag(name: string): TagRow {
+export function saveTag(scope: TagScope, id: string | null, input: TagInput): TagRow {
   const db = openDatabase();
-  const clean = name.trim().replace(/\s+/g, ' ');
-  if (clean === '') throw new Error('У тега должно быть название');
-
-  const existing = listTags().find((tag) => tag.name.toLowerCase() === clean.toLowerCase());
-  if (existing !== undefined) return existing;
-
-  const row = {
-    id: newId('tag'),
-    name: clean,
-    // Цвет по кругу: заводить палитру в интерфейсе на этом этапе излишне,
-    // а одинаково серые теги не различить.
-    colour: PALETTE[listTags().length % PALETTE.length] ?? '#8b96ff',
-    createdAt: Date.now()
-  };
-  db.insert(tags).values(row).run();
-  return { id: row.id, name: row.name, colour: row.colour };
+  const name = input.name.trim().replace(/\s+/g, ' ');
+  if (!name) throw new Error('Укажите название тега');
+  if (!/^#[a-f\d]{6}$/i.test(input.colour)) throw new Error('Выберите цвет тега');
+  const existing = listTags(scope).find((row) => row.name.toLowerCase() === name.toLowerCase());
+  if (existing && existing.id !== id) {
+    if (id === null) return existing;
+    throw new Error('Такой тег уже есть');
+  }
+  const values = { name, colour: input.colour, outlined: input.outlined ? 1 : 0 };
+  if (id === null) {
+    return db
+      .insert(tags)
+      .values({ ...values, id: newId('tag'), scope, createdAt: Date.now() })
+      .returning(fields)
+      .get();
+  }
+  const row = db
+    .update(tags)
+    .set(values)
+    .where(and(active(scope), eq(tags.id, id)))
+    .returning(fields)
+    .get();
+  if (!row) throw new Error('Тег не найден');
+  return row;
 }
 
-/** Теги отрезков за один запрос: список дня и сетка недели читают их пачкой. */
-export function tagsBySession(sessionIds: string[]): Map<string, TagRow[]> {
+/** Сохраняем историю связей. Новый тег с таким же именем получит другой ID. */
+export function removeTag(scope: TagScope, id: string): void {
+  const result = openDatabase()
+    .update(tags)
+    .set({ archivedAt: Date.now() })
+    .where(and(active(scope), eq(tags.id, id)))
+    .run();
+  if (!result.changes) throw new Error('Тег не найден');
+}
+
+const bindings = {
+  client: { table: clientTags, owner: clientTags.clientId },
+  project: { table: projectTags, owner: projectTags.projectId },
+  task: { table: taskTags, owner: taskTags.taskId },
+  session: { table: sessionTags, owner: sessionTags.sessionId }
+};
+
+export function tagsByOwner(scope: TagScope, ids: string[]): Map<string, TagRow[]> {
   const result = new Map<string, TagRow[]>();
-  if (sessionIds.length === 0) return result;
-
-  const db = openDatabase();
-  const rows = db
-    .select({
-      sessionId: sessionTags.sessionId,
-      id: tags.id,
-      name: tags.name,
-      colour: tags.colour
-    })
-    .from(sessionTags)
-    .innerJoin(tags, eq(sessionTags.tagId, tags.id))
-    .where(inArray(sessionTags.sessionId, sessionIds))
+  if (!ids.length) return result;
+  const { table, owner } = bindings[scope];
+  const rows = openDatabase()
+    .select({ ownerId: owner, ...fields })
+    .from(table)
+    .innerJoin(tags, eq(table.tagId, tags.id))
+    .where(and(active(scope), inArray(owner, ids)))
     .orderBy(asc(tags.name))
     .all();
-
-  for (const row of rows) {
-    const list = result.get(row.sessionId) ?? [];
-    list.push({ id: row.id, name: row.name, colour: row.colour });
-    result.set(row.sessionId, list);
+  for (const { ownerId, ...tag } of rows) {
+    const list = result.get(ownerId) ?? [];
+    list.push(tag);
+    result.set(ownerId, list);
   }
   return result;
 }
 
-/**
- * Заменить набор тегов отрезка.
- *
- * Вызывается внутри транзакции правки отрезка, поэтому принимает уже открытое
- * соединение: набор тегов и границы отрезка должны меняться вместе.
- */
-export function replaceSessionTags(
-  tx: ReturnType<typeof openDatabase>,
-  sessionId: string,
-  tagIds: string[]
-): void {
-  tx.delete(sessionTags).where(eq(sessionTags.sessionId, sessionId)).run();
-  const unique = [...new Set(tagIds)];
+export const tagsByTask = (ids: string[]) => tagsByOwner('task', ids);
+export const tagsBySession = (ids: string[]) => tagsByOwner('session', ids);
+
+export function replaceTags(tx: Db, scope: TagScope, id: string, ids?: string[]): void {
+  if (ids === undefined) return;
+  const unique = [...new Set(ids)];
+  if (unique.length) {
+    const valid = tx
+      .select({ id: tags.id })
+      .from(tags)
+      .where(and(active(scope), inArray(tags.id, unique)))
+      .all();
+    if (valid.length !== unique.length)
+      throw new Error('Тег удалён или относится к другому каталогу');
+  }
+  const { table, owner } = bindings[scope];
+  tx.delete(table).where(eq(owner, id)).run();
   for (const tagId of unique) {
-    tx.insert(sessionTags).values({ sessionId, tagId }).run();
+    switch (scope) {
+      case 'client':
+        tx.insert(clientTags).values({ clientId: id, tagId }).run();
+        break;
+      case 'project':
+        tx.insert(projectTags).values({ projectId: id, tagId }).run();
+        break;
+      case 'task':
+        tx.insert(taskTags).values({ taskId: id, tagId }).run();
+        break;
+      case 'session':
+        tx.insert(sessionTags).values({ sessionId: id, tagId }).run();
+        break;
+    }
   }
 }
 
-/** Теги задач: доска читает их пачкой на все карточки сразу. */
-export function tagsByTask(taskIds: string[]): Map<string, TagRow[]> {
-  const result = new Map<string, TagRow[]>();
-  if (taskIds.length === 0) return result;
-
-  const db = openDatabase();
-  const rows = db
-    .select({
-      taskId: taskTags.taskId,
-      id: tags.id,
-      name: tags.name,
-      colour: tags.colour
-    })
-    .from(taskTags)
-    .innerJoin(tags, eq(taskTags.tagId, tags.id))
-    .where(inArray(taskTags.taskId, taskIds))
-    .orderBy(asc(tags.name))
-    .all();
-
-  for (const row of rows) {
-    const list = result.get(row.taskId) ?? [];
-    list.push({ id: row.id, name: row.name, colour: row.colour });
-    result.set(row.taskId, list);
-  }
-  return result;
+export function replaceSessionTags(tx: Db, id: string, ids: string[]): void {
+  replaceTags(tx, 'session', id, ids);
 }

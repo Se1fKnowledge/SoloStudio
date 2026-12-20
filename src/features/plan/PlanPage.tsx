@@ -10,6 +10,8 @@ import { api } from '@/api';
 import { useToday } from '@/clock';
 import { addDays, daysBetween, shortDay, startOfWeek, weekdayShort } from '@shared/dates';
 import { formatMinutes } from '@shared/timer-math';
+import { AddRow } from '@shared/ui/Navigation';
+import { DateStepper } from '@shared/ui/PeriodToolbar';
 import { smallButton } from '@shared/ui/Field';
 import {
   TASK_STATUS_RU,
@@ -55,6 +57,8 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
     rows: all,
     settings,
     from,
+    customLength,
+    setCustomLength,
     busy,
     error,
     load,
@@ -84,7 +88,9 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
 
   const today = useToday();
   const weeks = weeksOf(settings);
-  const days = Array.from({ length: weeks * 7 }, (_, index) => addDays(from, index));
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const length = customLength ?? weeks * 7;
+  const last = addDays(from, length - 1);
 
   // Ширину окна узнаём наблюдателем, а не при отрисовке: читать размеры во
   // время рендера нельзя, да и окно меняют уже после него.
@@ -99,7 +105,14 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
     return () => observer.disconnect();
   }, []);
 
-  const dayWidth = Math.max(MIN_DAY_WIDTH, Math.floor((available - NAME_WIDTH) / days.length) || 0);
+  const dayWidth = Math.max(MIN_DAY_WIDTH, Math.floor((available - NAME_WIDTH) / length) || 0);
+
+  // Длинный произвольный период не требует ячейки на каждый день каждой задачи.
+  const firstColumn = Math.max(0, Math.min(length - 1, Math.floor(scrollLeft / dayWidth)) - 3);
+  const columnCount = Math.min(length - firstColumn, Math.ceil(available / dayWidth) + 6);
+  const days = Array.from({ length: columnCount }, (_, index) =>
+    addDays(from, firstColumn + index)
+  );
 
   useEffect(() => {
     void load();
@@ -142,7 +155,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
     if (lane === undefined) return from;
     const rect = lane.getBoundingClientRect();
     const index = Math.floor((clientX - rect.left) / dayWidth);
-    return addDays(from, Math.max(0, Math.min(days.length - 1, index)));
+    return addDays(from, Math.max(0, Math.min(length - 1, index)));
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLElement>): void {
@@ -271,26 +284,32 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
         <span className="text-xs text-ink-3">
           Перетащите строку за ручку слева или используйте ↑ и ↓
         </span>
-        <div className="ml-auto flex items-center gap-2">
-          <button className={smallButton} onClick={() => setFrom(addDays(from, -7))}>
-            ← неделя
-          </button>
-          {from !== startOfWeek(today) && (
-            <button className={smallButton} onClick={() => setFrom(startOfWeek(today))}>
-              к текущей
-            </button>
-          )}
-          <button className={smallButton} onClick={() => setFrom(addDays(from, 7))}>
-            неделя →
-          </button>
-
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <DateStepper
+            unit="week"
+            from={from}
+            today={today}
+            onChange={setFrom}
+            plan={{
+              length,
+              custom: customLength !== null,
+              select: (range) => {
+                setCustomLength(range ? daysBetween(range.from, range.to) + 1 : null);
+                if (range) setFrom(range.from);
+              }
+            }}
+          />
           <span className="ml-2 text-xs text-ink-3">показывать</span>
           {RANGES.map((value) => (
             <button
               key={value}
-              onClick={() => void setWeeks(value)}
+              onClick={() => {
+                setCustomLength(null);
+                setFrom(startOfWeek(from));
+                void setWeeks(value);
+              }}
               className={`rounded px-2 py-1 text-xs ${
-                weeks === value
+                !customLength && weeks === value
                   ? 'bg-accent font-medium text-accent-ink'
                   : 'border border-line text-ink-2 hover:bg-surface-2'
               }`}
@@ -303,15 +322,21 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
 
       <section
         ref={scroller}
+        onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)}
         className="min-h-0 flex-1 overflow-auto rounded-app border border-line bg-surface"
       >
-        <div style={{ minWidth: NAME_WIDTH + days.length * dayWidth }}>
+        <div style={{ minWidth: NAME_WIDTH + length * dayWidth }}>
           {/* Шапка со днями: липкая и сверху, и слева, иначе при прокрутке
               к декабрю непонятно, чья это строка. */}
           <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
             <div className="sticky left-0 z-40 w-56 shrink-0 border-r border-line bg-surface px-3 py-2 text-xs text-ink-3">
               задача
             </div>
+            <div
+              aria-hidden="true"
+              className="shrink-0"
+              style={{ width: firstColumn * dayWidth }}
+            />
             {days.map((day) => (
               <div
                 key={day}
@@ -405,7 +430,7 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                       else lanes.current.set(row.id, element);
                     }}
                     className="relative"
-                    style={{ width: days.length * dayWidth, height: 48 }}
+                    style={{ width: length * dayWidth, height: 48 }}
                     onPointerDown={(event) => {
                       if (event.button !== 0) return;
                       const day = dayAt(row.id, event.clientX);
@@ -428,13 +453,15 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                         className={`absolute inset-y-0 border-r border-line ${
                           isWeekend(day) ? 'bg-surface-2/60' : ''
                         } ${day === today ? 'bg-accent/5' : ''}`}
-                        style={{ left: index * dayWidth, width: dayWidth }}
+                        style={{ left: (firstColumn + index) * dayWidth, width: dayWidth }}
                       />
                     ))}
 
                     <Bar
                       row={row}
-                      days={days}
+                      first={from}
+                      last={last}
+                      length={length}
                       dayWidth={dayWidth}
                       drag={drag}
                       onGrab={(event, edge) => {
@@ -475,6 +502,9 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
               </div>
             );
           })}
+          <div className="sticky left-0 w-56 bg-surface">
+            <AddRow label="Новая задача" onClick={() => setAdding(true)} />
+          </div>
         </div>
       </section>
 
@@ -556,14 +586,18 @@ type Drag =
 /** Полоска плана: своя или та, что сейчас тянут указателем. */
 function Bar({
   row,
-  days,
+  first,
+  last,
+  length,
   dayWidth,
   drag,
   onGrab,
   onClear
 }: {
   row: PlanRow;
-  days: string[];
+  first: string;
+  last: string;
+  length: number;
   dayWidth: number;
   drag: Drag | null;
   onGrab: (event: ReactPointerEvent<HTMLDivElement>, edge: 'start' | 'end' | null) => void;
@@ -586,14 +620,12 @@ function Bar({
 
   if (planFrom === null || planTo === null) return null;
 
-  const first = days[0] ?? planFrom;
-  const last = days[days.length - 1] ?? planTo;
   // Полоска может начинаться раньше показанного отрезка или уходить за него:
   // обрезаем, но помечаем, что она продолжается.
   if (planTo < first || planFrom > last) return null;
 
   const startIndex = Math.max(0, daysBetween(first, planFrom));
-  const endIndex = Math.min(days.length - 1, daysBetween(first, planTo));
+  const endIndex = Math.min(length - 1, daysBetween(first, planTo));
   const cutStart = planFrom < first;
   const cutEnd = planTo > last;
 

@@ -4,7 +4,8 @@ import { useToday } from '@/clock';
 import { formatMinor } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay } from '@shared/dates';
-import { PERIOD_PRESETS, PERIOD_PRESET_RU, type PeriodPreset } from '@shared/periods';
+import { PeriodToolbar } from '@shared/ui/PeriodToolbar';
+import { BackButton } from '@shared/ui/Navigation';
 import { usePeriodFilter } from '../../store/periodFilter';
 import { plainButton, primaryButton, smallButton } from '@shared/ui/Field';
 import { createScreenState } from '../../store/screenState';
@@ -39,7 +40,8 @@ export function ReportsPage(): ReactElement {
   const [selectedProject, setProjectId] = useReportProject();
   const projectId =
     projects.find((project) => project.id === selectedProject)?.id ?? projects[0]?.id ?? null;
-  const { preset, range, choose: selectPeriod, setRange } = usePeriodFilter('reports', today);
+  const control = usePeriodFilter('reports', today);
+  const { range } = control;
   const [includeNonBillable, setIncludeNonBillable] = useNonBillable();
   /** null — черновик; иначе открыт выданный отчёт. */
   const [openReportId, setOpenReportId] = useState<string | null>(null);
@@ -113,11 +115,6 @@ export function ReportsPage(): ReactElement {
   const current = preview?.source === source && preview.revision === revision ? preview : null;
   const document = current?.doc ?? null;
 
-  function choose(value: PeriodPreset): void {
-    selectPeriod(value);
-    setOpenReportId(null);
-  }
-
   function run(action: () => Promise<unknown>): void {
     setBusy(true);
     void action()
@@ -189,40 +186,10 @@ export function ReportsPage(): ReactElement {
           ))}
         </select>
 
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-          {PERIOD_PRESETS.map((value) => (
-            <button
-              key={value}
-              onClick={() => choose(value)}
-              className={`rounded px-2.5 py-1 text-xs ${
-                preset === value && isDraft
-                  ? 'bg-accent/15 font-medium text-accent'
-                  : 'text-ink-2 hover:bg-surface-2'
-              }`}
-            >
-              {PERIOD_PRESET_RU[value]}
-            </button>
-          ))}
-        </div>
-
-        {preset === 'custom' && isDraft && (
-          <div className="flex items-center gap-2 text-sm">
-            <input
-              type="date"
-              aria-label="Начало периода"
-              className="rounded-lg border border-line bg-surface px-2 py-1.5"
-              value={range.from}
-              onChange={(event) => setRange({ ...range, from: event.target.value })}
-            />
-            <span className="text-ink-3">—</span>
-            <input
-              type="date"
-              aria-label="Конец периода"
-              className="rounded-lg border border-line bg-surface px-2 py-1.5"
-              value={range.to}
-              onChange={(event) => setRange({ ...range, to: event.target.value })}
-            />
-          </div>
+        {isDraft ? (
+          <PeriodToolbar control={control} onChange={() => setSaved(null)} />
+        ) : (
+          <BackButton label="К черновику" onClick={() => setOpenReportId(null)} />
         )}
 
         <label className="flex items-center gap-2 text-sm text-ink-2">
@@ -315,9 +282,7 @@ export function ReportsPage(): ReactElement {
                   Выдать клиенту
                 </button>
               ) : (
-                <button className={plainButton} onClick={() => setOpenReportId(null)}>
-                  ← к черновику
-                </button>
+                <BackButton label="К черновику" onClick={() => setOpenReportId(null)} />
               )}
 
               <div className="grid grid-cols-3 gap-2">

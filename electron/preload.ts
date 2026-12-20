@@ -152,7 +152,7 @@ const api: SoloStudioApi = {
       ipcRenderer.invoke(IPC.overviewClient, id, period) as Promise<ClientDetail>,
     earningsByClient: (period: Period) =>
       ipcRenderer.invoke(IPC.overviewEarningsByClient, period) as Promise<EarningSlice[]>,
-    activity: (period: Period, clientId: string | null) =>
+    activity: (period: Period, clientId: string | string[] | null) =>
       ipcRenderer.invoke(IPC.overviewActivity, period, clientId) as Promise<ActivityRow[]>,
     projects: (period: Period, clientId: string | null) =>
       ipcRenderer.invoke(IPC.overviewProjects, period, clientId) as Promise<ProjectCard[]>,
@@ -182,8 +182,10 @@ const api: SoloStudioApi = {
   },
 
   tags: {
-    list: () => ipcRenderer.invoke(IPC.tagsList) as Promise<TagRow[]>,
-    create: (name: string) => ipcRenderer.invoke(IPC.tagsCreate, name) as Promise<TagRow>
+    list: (scope) => ipcRenderer.invoke(IPC.tagsList, scope) as Promise<TagRow[]>,
+    save: (scope, id, input) =>
+      ipcRenderer.invoke(IPC.tagsSave, scope, id, input) as Promise<TagRow>,
+    remove: (scope, id) => ipcRenderer.invoke(IPC.tagsRemove, scope, id) as Promise<void>
   },
 
   timer: {

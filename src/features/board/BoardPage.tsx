@@ -22,7 +22,7 @@ import {
   type TaskStatus
 } from '@shared/ipc-api';
 import { useBoard } from '../../store/board';
-import { TagDots } from '../tags/TagPicker';
+import { TagBadge, TagDots } from '../tags/TagPicker';
 import { useTimer } from '../../store/timer';
 import { Icon } from '@shared/ui/Icon';
 import { TaskForm } from '../catalog/forms';
@@ -70,7 +70,11 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
   const [adding, setAdding] = useState<TaskStatus | null>(null);
   const [globalView, setView] = useView();
   const view = lockedProjectId ? 'board' : globalView;
-  const [filter, select] = useTaskFilters(lockedProjectId ?? view);
+  const [selection, select] = useTaskFilters(lockedProjectId ?? view);
+  const filter =
+    selection.tagId && !tags.some((tag) => tag.id === selection.tagId)
+      ? { ...selection, tagId: null }
+      : selection;
   const { query, status: statusFilter } = filter;
   const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
   const columns = useRef(new Map<TaskStatus, HTMLElement>());
@@ -99,7 +103,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
   );
 
   function loadOptions(): void {
-    void Promise.all([api().projects.listAll(), api().tags.list()])
+    void Promise.all([api().projects.listAll(), api().tags.list('task')])
       .then(([rows, tagRows]) => {
         setProjects(rows);
         setTags(tagRows);
@@ -380,12 +384,10 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
                   )
                 )}
                 {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
-                {(view === 'board' || !column.length) && (
-                  <button className="add-task" onClick={() => setAdding(status)}>
-                    <Icon name="plus" />
-                    Добавить задачу
-                  </button>
-                )}
+                <button className="add-task" onClick={() => setAdding(status)}>
+                  <Icon name="plus" />
+                  Новая задача
+                </button>
               </div>
             </section>
           );
@@ -489,10 +491,7 @@ function Card({
       {card.tags.length > 0 && (
         <div className="tag-row">
           {card.tags.map((tag) => (
-            <span key={tag.id}>
-              <i style={{ backgroundColor: tag.colour }} />
-              {tag.name}
-            </span>
+            <TagBadge key={tag.id} tag={tag} />
           ))}
         </div>
       )}

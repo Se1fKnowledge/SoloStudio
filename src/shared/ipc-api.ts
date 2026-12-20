@@ -118,6 +118,7 @@ export interface ClientInput {
 }
 
 export interface ProjectInput {
+  tagIds?: string[];
   clientId: string;
   name: string;
   note: string;
@@ -144,11 +145,15 @@ export interface TaskInput {
   plannedTo: string | null;
 }
 
-/** Задача для выбора в таймере: плоский список с контекстом. */
-export interface TagRow {
-  id: string;
+export const TAG_SCOPES = ['client', 'project', 'task', 'session'] as const;
+export type TagScope = (typeof TAG_SCOPES)[number];
+export interface TagInput {
   name: string;
   colour: string;
+  outlined: boolean;
+}
+export interface TagRow extends TagInput {
+  id: string;
 }
 
 /** Проект для выбора: время можно учитывать и на проект целиком, без задачи. */
@@ -486,16 +491,7 @@ export interface RateChangePreview {
 // ─────────────────────────────────────────────── сводки по клиентам и проектам
 
 /** За какой срок считать итоги. */
-export type Period = 'month' | 'quarter' | 'year' | 'all';
-
-export const PERIOD_RU: Record<Period, string> = {
-  month: 'месяц',
-  quarter: 'квартал',
-  year: 'год',
-  all: 'всё время'
-};
-
-export const PERIODS: readonly Period[] = ['month', 'quarter', 'year', 'all'];
+export type Period = 'month' | 'quarter' | 'year' | 'all' | FinanceRange;
 
 /** Строка списка клиентов. */
 export interface ClientCard extends ClientRow {
@@ -504,6 +500,8 @@ export interface ClientCard extends ClientRow {
   minutes: number;
   totals: ReportTotal[];
   lastActivityAt: number | null;
+  lastTaskAt: number | null;
+  hourly: ReportTotal[];
   tags: TagRow[];
 }
 
@@ -522,6 +520,7 @@ export interface ClientDetail extends ClientRow {
 
 /** Строка списка проектов. */
 export interface ProjectCard extends ProjectRow {
+  tags: TagRow[];
   clientName: string;
   minutes: number;
   totals: ReportTotal[];
@@ -534,6 +533,7 @@ export interface ProjectCard extends ProjectRow {
 
 /** Карточка проекта вместе с задачами и итогами по каждой. */
 export interface ProjectDetail extends ProjectRow {
+  tags: TagRow[];
   clientName: string;
   minutes: number;
   totals: ReportTotal[];
@@ -781,7 +781,7 @@ export interface SoloStudioApi {
     clients(period: Period): Promise<ClientCard[]>;
     client(id: string, period: Period): Promise<ClientDetail>;
     earningsByClient(period: Period): Promise<EarningSlice[]>;
-    activity(period: Period, clientId: string | null): Promise<ActivityRow[]>;
+    activity(period: Period, clientId: string | string[] | null): Promise<ActivityRow[]>;
     projects(period: Period, clientId: string | null): Promise<ProjectCard[]>;
     project(id: string, period: Period): Promise<ProjectDetail>;
     earningsByTask(projectId: string, period: Period): Promise<EarningSlice[]>;
@@ -801,9 +801,9 @@ export interface SoloStudioApi {
     setTags(id: string, tagIds: string[]): Promise<void>;
   };
   tags: {
-    list(): Promise<TagRow[]>;
-    /** Заводит тег или отдаёт существующий с тем же именем. */
-    create(name: string): Promise<TagRow>;
+    list(scope: TagScope): Promise<TagRow[]>;
+    save(scope: TagScope, id: string | null, input: TagInput): Promise<TagRow>;
+    remove(scope: TagScope, id: string): Promise<void>;
   };
   timer: {
     state(): Promise<TimerState>;
@@ -904,7 +904,8 @@ export const IPC = {
   boardBillable: 'board:billable',
   boardTags: 'board:tags',
   tagsList: 'tags:list',
-  tagsCreate: 'tags:create',
+  tagsSave: 'tags:save',
+  tagsRemove: 'tags:remove',
 
   timerState: 'timer:state',
   timerStart: 'timer:start',

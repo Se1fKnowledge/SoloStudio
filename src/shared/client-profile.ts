@@ -1,3 +1,5 @@
+import type { ClientCard, EarningSlice } from './ipc-api';
+
 /** Максимальная длина уже закодированного фото вместе с заголовком data-URL. */
 export const AVATAR_LIMIT = 512 * 1024;
 
@@ -109,4 +111,20 @@ export function resourceErrors(row: ClientResource, previous: ClientResource[]) 
     label: original || row.label.trim() ? '' : 'Укажите название ссылки',
     url: original || webUrl(url) ? '' : 'Укажите адрес с http:// или https://'
   };
+}
+
+/** Диаграмма строится из тех же карточек, что и отфильтрованный список. */
+export function clientEarnings(cards: ClientCard[]): EarningSlice[] {
+  return cards
+    .flatMap((card) =>
+      card.totals
+        .filter((row) => row.amountMinor > 0)
+        .map((row) => ({
+          id: card.id,
+          label: card.name,
+          ...row,
+          minutes: card.minutes
+        }))
+    )
+    .sort((a, b) => b.amountMinor - a.amountMinor);
 }

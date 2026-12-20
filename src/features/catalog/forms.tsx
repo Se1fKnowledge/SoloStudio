@@ -1,3 +1,4 @@
+import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
@@ -61,11 +62,13 @@ function FormError(): ReactElement | null {
 export function ClientForm({
   initial,
   initialTagIds = [],
+  onCreated,
   onClose
 }: {
   initial: ClientRow | null;
   /** Теги клиента приходят снаружи: в строке списка их уже загрузили. */
   initialTagIds?: string[];
+  onCreated?: (name: string, tags: string[]) => void;
   onClose: () => void;
 }): ReactElement {
   const saveClient = useCatalog((state) => state.saveClient);
@@ -117,7 +120,10 @@ export function ClientForm({
                 links,
                 tagIds
               }),
-            onClose
+            () => {
+              if (initial === null) onCreated?.(name, tagIds);
+              onClose();
+            }
           );
         }}
       >
@@ -182,7 +188,12 @@ export function ClientForm({
           previous={linkRows(initial?.resources ?? initial?.links ?? '')}
           onChange={setLinks}
         />
-        <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
+        <TagPicker
+          scope="client"
+          onPending={setTagPending}
+          selected={tagIds}
+          onChange={setTagIds}
+        />
         {initial === null && (
           <Field label="Заметка">
             <textarea
@@ -212,16 +223,20 @@ export function ClientForm({
 export function ProjectForm({
   clientId,
   initial,
+  onCreated,
   onClose
 }: {
   /** null — проект заводят вне карточки клиента, и его надо выбрать. */
   clientId: string | null;
-  initial: ProjectRow | null;
+  initial: (ProjectRow & { tags?: { id: string }[] }) | null;
+  onCreated?: (name: string, tags: string[]) => void;
   onClose: () => void;
 }): ReactElement {
   const saveProject = useCatalog((state) => state.saveProject);
   const busy = useCatalog((state) => state.busy);
   const [client, setClient] = useState(initial?.clientId ?? clientId ?? '');
+  const [tagPending, setTagPending] = useState(false);
+  const [tagIds, setTagIds] = useState(() => initial?.tags?.map((tag) => tag.id) ?? []);
   const [newClient, setNewClient] = useState(false);
   const defaults = useTimer((state) => state.settings);
   const [clientOptions, setClientOptions] = useState<ClientRow[]>([]);
@@ -248,10 +263,12 @@ export function ProjectForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (busy || tagPending) return;
           void save(
             () =>
               saveProject(initial?.id ?? null, {
                 clientId: client,
+                tagIds,
                 name,
                 note,
                 currency,
@@ -262,7 +279,10 @@ export function ProjectForm({
                 startsOn: startsOn || null,
                 endsOn: endsOn || null
               }),
-            onClose
+            () => {
+              if (initial === null) onCreated?.(name, tagIds);
+              onClose();
+            }
           );
         }}
       >
@@ -355,24 +375,25 @@ export function ProjectForm({
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Начало">
-            <input
-              type="date"
-              className={inputClass}
-              value={startsOn}
-              onChange={(e) => setStartsOn(e.target.value)}
-            />
+            <DateField label="Начало проекта" value={startsOn} onChange={setStartsOn} optional />
           </Field>
           <Field label="Срок">
-            <input
-              type="date"
-              className={inputClass}
-              min={startsOn || undefined}
+            <DateField
+              label="Срок проекта"
               value={endsOn}
-              onChange={(e) => setEndsOn(e.target.value)}
+              onChange={setEndsOn}
+              optional
+              min={startsOn}
             />
           </Field>
         </div>
 
+        <TagPicker
+          scope="project"
+          selected={tagIds}
+          onChange={setTagIds}
+          onPending={setTagPending}
+        />
         <Field label="Заметка">
           <textarea
             className={inputClass}
@@ -387,7 +408,7 @@ export function ProjectForm({
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy}>
+          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
             Сохранить
           </button>
         </div>
@@ -613,22 +634,20 @@ export function TaskForm({
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="План с" hint="заполните обе даты или оставьте их пустыми">
-              <input
-                type="date"
-                className={inputClass}
-                required={!!plannedTo}
+              <DateField
+                label="Начало задачи"
                 value={plannedFrom}
-                onChange={(e) => setPlannedFrom(e.target.value)}
+                onChange={setPlannedFrom}
+                optional
               />
             </Field>
             <Field label="План по">
-              <input
-                type="date"
-                className={inputClass}
-                required={!!plannedFrom}
-                min={plannedFrom || undefined}
+              <DateField
+                label="Окончание задачи"
                 value={plannedTo}
-                onChange={(e) => setPlannedTo(e.target.value)}
+                onChange={setPlannedTo}
+                optional
+                min={plannedFrom}
               />
             </Field>
           </div>
@@ -643,7 +662,12 @@ export function TaskForm({
         </label>
 
         {tagIds !== undefined && (
-          <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
+          <TagPicker
+            scope="task"
+            onPending={setTagPending}
+            selected={tagIds}
+            onChange={setTagIds}
+          />
         )}
         <Field label="Описание">
           <textarea

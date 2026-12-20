@@ -82,11 +82,11 @@ export async function clientChecks(window: BrowserWindow) {
     if (!find('Контакты').textContent.includes('Ирина, tg: @mayak, звонить после 12') ||
         find('Ссылки').querySelectorAll('a').length !== 1 || !find('Ссылки').innerText.includes('Примечание к ссылке'))
       throw new Error('Потеряны старые данные или небезопасная ссылка стала активной');
-    await click('править');
+    await click('Изменить');
     await save();
-    await click('← к списку');
+    await click('К списку');
     await card('Студия «Север»');
-    await click('править');
+    await click('Изменить');
     const file = modal().querySelector('input[type=file]');
     const choose = blob => {
       const transfer = new DataTransfer();
@@ -168,7 +168,7 @@ export async function clientChecks(window: BrowserWindow) {
     await click('Изменить заметку');
     await enter('Текст заметки', 'Не сохранять');
     await click('Отмена', find('Заметка'));
-    await click('править');
+    await click('Изменить');
     find('Удалить контакт 6').click();
     await sleep();
     find('Удалить ссылку 1').click();
@@ -178,7 +178,7 @@ export async function clientChecks(window: BrowserWindow) {
     await enter('Название ссылки 2', 'Бриф');
     await enter('Адрес ссылки 2', 'https://example.com/brief');
     await save();
-    await click('← к списку');
+    await click('К списку');
     await enter('Имя или контакт', 'NORTH_DESIGN');
     await wait(() => main.innerText.includes('Показано 1 из'), 'поиск по третьему контакту');
     await card('Студия «Север»');

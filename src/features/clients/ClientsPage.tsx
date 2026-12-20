@@ -1,30 +1,63 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useToday } from '@/clock';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { usePeriodFilter, type PeriodFilter } from '../../store/periodFilter';
+import { PeriodToolbar } from '@shared/ui/PeriodToolbar';
+import { PERIOD_PRESET_RU } from '@shared/periods';
+import { AddRow, BackButton, EditButton } from '@shared/ui/Navigation';
 import { api } from '@/api';
 import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, dayKey } from '@shared/dates';
 import { Avatar } from '@shared/ui/Avatar';
-import { contactRows } from '@shared/client-profile';
+import { clientEarnings, contactRows } from '@shared/client-profile';
 import { ContactChips, ProfileDetails } from './ProfileDetails';
 import { SearchField } from '@shared/ui/Filters';
 import { createScreenState } from '../../store/screenState';
 import { Donut, sliceColour } from '@shared/ui/Charts';
-import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
-import {
-  PERIODS,
-  PERIOD_RU,
-  type ActivityRow,
-  type ClientCard,
-  type ClientDetail,
-  type EarningSlice,
-  type Period
-} from '@shared/ipc-api';
+import { plainButton, primaryButton } from '@shared/ui/Field';
+import { type ActivityRow, type ClientCard, type ClientDetail } from '@shared/ipc-api';
 import { ClientForm, ProjectForm } from '../catalog/forms';
-import { TagDots } from '../tags/TagPicker';
+import { assignedTags, TagBadge, TagDots } from '../tags/TagPicker';
 import { FinancePage } from '../finance/FinancePage';
 
-const useClientSearch = createScreenState('');
-const usePeriod = createScreenState<Period>('month');
+const defaults = { query: '', status: '', tagId: '', order: 'name', currency: '' };
+const useClientFilters = createScreenState(defaults);
+
+function filterClients(
+  cards: ClientCard[],
+  filter: typeof defaults,
+  tagId: string,
+  currency: string | undefined
+) {
+  const search = filter.query.trim().toLocaleLowerCase();
+  return cards
+    .map((card) => ({
+      ...card,
+      state: card.activeProjectsCount ? 'active' : card.projectsCount ? 'complete' : 'empty',
+      preview: contactRows(card.contacts ?? card.contact)
+        .map((row) => row.value)
+        .join(' · '),
+      rate: card.hourly.find((row) => row.currency === currency)?.amountMinor
+    }))
+    .filter(
+      (card) =>
+        (!filter.status || card.state === filter.status) &&
+        (!tagId || card.tags.some((tag) => tag.id === tagId)) &&
+        [card.name, card.preview].some((text) => text.toLocaleLowerCase().includes(search))
+    )
+    .toSorted((a, b) => {
+      switch (filter.order) {
+        case 'task':
+          return (b.lastTaskAt ?? 0) - (a.lastTaskAt ?? 0);
+        case 'work':
+          return (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
+        case 'rate':
+          return (b.rate ?? -1) - (a.rate ?? -1);
+        default:
+          return a.name.localeCompare(b.name, 'ru');
+      }
+    });
+}
 
 /**
  * Клиенты: список, сводка по заработку и карточка конкретного клиента.
@@ -33,25 +66,20 @@ const usePeriod = createScreenState<Period>('month');
  * рабочих сессий и завершённых задач с фиксированной ценой.
  */
 export function ClientsPage(): ReactElement {
-  const [period, setPeriod] = usePeriod();
-  const [query, setQuery] = useClientSearch();
+  const control = usePeriodFilter('clients', useToday());
+  const { period } = control;
+  const [filter, select] = useClientFilters();
   const [cards, setCards] = useState<ClientCard[]>([]);
-  const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [form, setForm] = useState(false);
+  const [form, setForm] = useState<ClientCard | null>();
   const [error, setError] = useState<string | null>(null);
 
   function reload(): void {
-    void Promise.all([
-      api().overview.clients(period),
-      api().overview.earningsByClient(period),
-      api().overview.activity(period, null)
-    ])
-      .then(([clientRows, earnings, days]) => {
+    void api()
+      .overview.clients(period)
+      .then((clientRows) => {
         setCards(clientRows);
-        setSlices(earnings);
-        setActivity(days);
         setError(null);
       })
       .catch((cause: unknown) => setError(String(cause)));
@@ -59,12 +87,44 @@ export function ClientsPage(): ReactElement {
 
   useEffect(reload, [period]);
 
+  const tags = useMemo(() => assignedTags(cards), [cards]);
+  const codes = useMemo(
+    () =>
+      Array.from(
+        new Set(cards.flatMap((card) => card.hourly.map((rate) => rate.currency)))
+      ).toSorted(),
+    [cards]
+  );
+  const currency = codes.includes(filter.currency) ? filter.currency : codes[0];
+  const tagId = tags.some((tag) => tag.id === filter.tagId) ? filter.tagId : '';
+  const visible = useMemo(
+    () => filterClients(cards, filter, tagId, currency),
+    [cards, filter, tagId, currency]
+  );
+
+  useEffect(() => {
+    let current = true;
+    void api()
+      .overview.activity(
+        period,
+        visible.map((card) => card.id)
+      )
+      .then((rows) => {
+        if (current) setActivity(rows);
+      })
+      .catch((cause: unknown) => {
+        if (current) setError(String(cause));
+      });
+    return () => {
+      current = false;
+    };
+  }, [period, visible]);
+
   if (openId !== null) {
     return (
       <ClientCardView
         id={openId}
-        period={period}
-        onPeriod={setPeriod}
+        control={control}
         onBack={() => {
           setOpenId(null);
           reload();
@@ -73,39 +133,97 @@ export function ClientsPage(): ReactElement {
     );
   }
 
-  const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
-  const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
+  const totalAmount = formatTotals(visible.flatMap((card) => card.totals));
+  const totalMinutes = visible.reduce((sum, card) => sum + card.minutes, 0);
+  const slices = clientEarnings(visible);
   const currencies = [...new Set(slices.map((s) => s.currency))];
-  // Доля времени и доля дохода могут идти в разном порядке и даже иметь
-  // разный состав клиентов. Цвет привязываем к клиенту на всей странице.
   const colours = new Map(cards.map((card, i) => [card.id, sliceColour(i, true)]));
-  const search = query.trim().toLocaleLowerCase();
-  const visible = cards
-    .map((card) => ({
-      ...card,
-      preview: contactRows(card.contacts ?? card.contact)
-        .map((row) => row.value)
-        .join(' · ')
-    }))
-    .filter((card) =>
-      [card.name, card.preview].some((text) => text.toLocaleLowerCase().includes(search))
-    );
+  const byTask = filter.order === 'task';
+  const byRate = filter.order === 'rate';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
       {error !== null && <p className="text-sm text-danger">{error}</p>}
 
       <div className="flex flex-wrap items-center gap-3">
-        <PeriodPicker period={period} onChange={setPeriod} />
-        <button className={primaryButton} onClick={() => setForm(true)}>
+        <PeriodToolbar control={control} allowAll />
+        <button className={primaryButton} onClick={() => setForm(null)}>
           + Новый клиент
         </button>
-        <span className="ml-auto text-sm text-ink-2">
-          Клиентов: {cards.length} · {formatMinutes(totalMinutes)} · {totalAmount}
-        </span>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="task-filters">
+        <SearchField
+          label="Имя или контакт"
+          value={filter.query}
+          onChange={(query) => select({ ...filter, query })}
+        />
+        <select
+          aria-label="Состояние клиента"
+          data-active={!!filter.status}
+          value={filter.status}
+          onChange={(e) => select({ ...filter, status: e.target.value })}
+        >
+          <option value="">Все клиенты</option>
+          <option value="active">В работе</option>
+          <option value="complete">Работа завершена</option>
+          <option value="empty">Без проектов</option>
+        </select>
+        {!!tags.length && (
+          <select
+            aria-label="Тег клиента"
+            data-active={!!tagId}
+            value={tagId}
+            onChange={(e) => select({ ...filter, tagId: e.target.value })}
+          >
+            <option value="">Все теги</option>
+            {tags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <select
+          aria-label="Сортировка клиентов"
+          data-active={filter.order !== 'name'}
+          value={filter.order}
+          onChange={(e) => select({ ...filter, order: e.target.value })}
+        >
+          <option value="name">По имени</option>
+          <option value="task">Сначала новые задачи</option>
+          <option value="work">Сначала недавняя работа</option>
+          <option value="rate">Выше заработок за час</option>
+        </select>
+        {byRate && codes.length > 1 && (
+          <select
+            aria-label="Валюта сравнения"
+            data-active="true"
+            value={currency}
+            onChange={(e) => select({ ...filter, currency: e.target.value })}
+          >
+            {codes.map((code) => (
+              <option key={code}>{code}</option>
+            ))}
+          </select>
+        )}
+        {(filter.query || filter.status || tagId || filter.order !== 'name') && (
+          <button className="text-accent" onClick={() => select(defaults)}>
+            Сбросить
+          </button>
+        )}
+        <span className="ml-auto" aria-live="polite">
+          Показано {visible.length} из {cards.length} · {formatMinutes(totalMinutes)} ·{' '}
+          {totalAmount}
+        </span>
+      </div>
+      {byRate && (
+        <p className="text-xs text-ink-2">
+          Заработок за час учитывает всё записанное время в выбранной валюте, включая неоплачиваемые
+          часы. Прочерк означает, что время не записано.
+        </p>
+      )}
+      <div className="client-comparison grid gap-4">
         <section
           aria-label="Заработок по клиентам"
           className="min-w-0 space-y-3 rounded-app border border-line bg-surface p-4"
@@ -131,7 +249,7 @@ export function ClientsPage(): ReactElement {
                   hint: formatMinor(row.amountMinor, code)
                 }))}
                 total={formatTotals(rows)}
-                caption={PERIOD_RU[period]}
+                caption={PERIOD_PRESET_RU[control.preset]}
               />
             );
           })}
@@ -151,8 +269,8 @@ export function ClientsPage(): ReactElement {
               showShares
               size={168}
               total={formatMinutes(totalMinutes)}
-              caption={PERIOD_RU[period]}
-              slices={cards
+              caption={PERIOD_PRESET_RU[control.preset]}
+              slices={visible
                 .filter((card) => card.minutes > 0)
                 .sort((a, b) => b.minutes - a.minutes)
                 .map((card) => ({
@@ -168,23 +286,14 @@ export function ClientsPage(): ReactElement {
       </div>
 
       <section className="rounded-app border border-line bg-surface">
-        <div className="task-filters border-b border-line px-4 py-3">
-          <SearchField label="Имя или контакт" value={query} onChange={setQuery} />
-          {search && (
-            <button className="text-accent" onClick={() => setQuery('')}>
-              Сбросить
-            </button>
-          )}
-          <span className="ml-auto" aria-live="polite">
-            Показано {visible.length} из {cards.length}
-          </span>
-        </div>
-        <header className="grid grid-cols-[2.5fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
+        <header className="catalog-head grid grid-cols-[2.5fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
           <span>клиент</span>
           <span className="text-right">проектов</span>
           <span className="text-right">времени</span>
           <span className="text-right">заработано</span>
-          <span className="text-right">последняя работа</span>
+          <span className="text-right">
+            {byRate ? 'за час' : byTask ? 'последняя задача' : 'последняя работа'}
+          </span>
         </header>
 
         {cards.length === 0 && (
@@ -199,45 +308,73 @@ export function ClientsPage(): ReactElement {
           </p>
         )}
         {visible.map((card) => (
-          <button
-            key={card.id}
-            onClick={() => setOpenId(card.id)}
-            className="grid w-full grid-cols-[2.5fr_1fr_1fr_1fr_1fr] items-center gap-3 border-b border-line px-4 py-2.5 text-left last:border-b-0 hover:bg-surface-2"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Avatar name={card.name} avatar={card.avatar} />
-              <span className="min-w-0">
-                <span className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-medium">{card.name}</span>
-                  <TagDots tags={card.tags} />
+          <div className="catalog-entry" key={card.id}>
+            <button
+              onClick={() => setOpenId(card.id)}
+              className="grid w-full grid-cols-[2.5fr_1fr_1fr_1fr_1fr] items-center gap-3 px-4 py-2.5 text-left"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Avatar name={card.name} avatar={card.avatar} />
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-medium">{card.name}</span>
+                    <TagDots tags={card.tags} />
+                  </span>
+                  {card.preview !== '' && (
+                    <span className="block truncate text-[11px] text-ink-3">{card.preview}</span>
+                  )}
                 </span>
-                {card.preview !== '' && (
-                  <span className="block truncate text-[11px] text-ink-3">{card.preview}</span>
+              </span>
+              <span className="text-right text-sm">
+                {card.projectsCount}
+                {card.activeProjectsCount !== card.projectsCount && (
+                  <span className="text-ink-3"> · {card.activeProjectsCount} в работе</span>
                 )}
               </span>
-            </span>
-            <span className="text-right text-sm">
-              {card.projectsCount}
-              {card.activeProjectsCount !== card.projectsCount && (
-                <span className="text-ink-3"> · {card.activeProjectsCount} в работе</span>
-              )}
-            </span>
-            <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
-            <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
-            <span className="text-right text-xs text-ink-3">
-              {card.lastActivityAt === null ? '—' : humanDay(dayKey(card.lastActivityAt))}
-            </span>
-          </button>
+              <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
+              <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
+              <span className="text-right text-xs text-ink-3">
+                {byRate
+                  ? card.rate === undefined || !currency
+                    ? '—'
+                    : formatMinor(card.rate, currency)
+                  : byTask
+                    ? card.lastTaskAt === null
+                      ? '—'
+                      : humanDay(dayKey(card.lastTaskAt))
+                    : card.lastActivityAt === null
+                      ? '—'
+                      : humanDay(dayKey(card.lastActivityAt))}
+              </span>
+            </button>
+            <EditButton
+              compact
+              label={'Изменить клиента ' + card.name}
+              onClick={() => setForm(card)}
+            />
+          </div>
         ))}
+        <AddRow label="Новый клиент" onClick={() => setForm(null)} />
       </section>
 
       <ActivityTable rows={activity} />
 
-      {form && (
+      {form !== undefined && (
         <ClientForm
-          initial={null}
+          initial={form}
+          onCreated={(name, ids) =>
+            select({
+              ...filter,
+              query: name.toLocaleLowerCase().includes(filter.query.trim().toLocaleLowerCase())
+                ? filter.query
+                : '',
+              tagId: ids.includes(tagId) ? tagId : '',
+              status: filter.status === 'empty' ? 'empty' : ''
+            })
+          }
+          initialTagIds={form?.tags.map((tag) => tag.id)}
           onClose={() => {
-            setForm(false);
+            setForm(undefined);
             reload();
           }}
         />
@@ -249,15 +386,14 @@ export function ClientsPage(): ReactElement {
 /** Карточка клиента: кто он, чем занимались и на чём заработали. */
 function ClientCardView({
   id,
-  period,
-  onPeriod,
+  control,
   onBack
 }: {
   id: string;
-  period: Period;
-  onPeriod: (period: Period) => void;
+  control: PeriodFilter;
   onBack: () => void;
 }): ReactElement {
+  const { period } = control;
   const [detail, setDetail] = useState<ClientDetail | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [newProject, setNewProject] = useState(false);
@@ -285,9 +421,7 @@ function ClientCardView({
         <button className={plainButton} onClick={reload}>
           Повторить
         </button>{' '}
-        <button className={plainButton} onClick={onBack}>
-          К списку
-        </button>
+        <BackButton label="К списку" onClick={onBack} />
       </p>
     );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю карточку…</p>;
@@ -298,10 +432,9 @@ function ClientCardView({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
       <div className="flex flex-wrap items-center gap-3">
-        <button className={smallButton} onClick={onBack}>
-          ← к списку
-        </button>
+        <BackButton label="К списку" onClick={onBack} />
         <span className="max-w-56 truncate text-sm font-medium">{detail.name}</span>
+        <EditButton label="Изменить клиента" onClick={() => setEditing(true)} />
         <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
           {(
             [
@@ -322,10 +455,7 @@ function ClientCardView({
             </button>
           ))}
         </nav>
-        {view === 'card' && <PeriodPicker period={period} onChange={onPeriod} />}
-        <button className={`${plainButton} ml-auto`} onClick={() => setEditing(true)}>
-          править
-        </button>
+        {view === 'card' && <PeriodToolbar control={control} compact allowAll />}
       </div>
 
       {view === 'money' && <FinancePage scope={{ clientId: id, projectId: null }} />}
@@ -339,13 +469,7 @@ function ClientCardView({
               {detail.tags.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {detail.tags.map((tag) => (
-                    <span
-                      key={tag.id}
-                      className="rounded-full px-2 py-0.5 text-[11px] text-white"
-                      style={{ backgroundColor: tag.colour }}
-                    >
-                      {tag.name}
-                    </span>
+                    <TagBadge key={tag.id} tag={tag} />
                   ))}
                 </div>
               )}
@@ -355,7 +479,7 @@ function ClientCardView({
             <div className="text-right">
               <div className="font-mono text-lg">{totalAmount}</div>
               <div className="text-xs text-ink-3">
-                {formatMinutes(totalMinutes)} за {PERIOD_RU[period]}
+                {formatMinutes(totalMinutes)} за {PERIOD_PRESET_RU[control.preset]}
               </div>
             </div>
           </section>
@@ -394,6 +518,7 @@ function ClientCardView({
                 </span>
               </div>
             ))}
+            <AddRow label="Новый проект" onClick={() => setNewProject(true)} />
           </section>
 
           <ActivityTable rows={activity} />
@@ -420,32 +545,6 @@ function ClientCardView({
           }}
         />
       )}
-    </div>
-  );
-}
-
-function PeriodPicker({
-  period,
-  onChange
-}: {
-  period: Period;
-  onChange: (period: Period) => void;
-}): ReactElement {
-  return (
-    <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-      {PERIODS.map((value) => (
-        <button
-          key={value}
-          onClick={() => onChange(value)}
-          className={`rounded px-2.5 py-1 text-xs ${
-            period === value
-              ? 'bg-accent/15 font-medium text-accent'
-              : 'text-ink-2 hover:bg-surface-2'
-          }`}
-        >
-          {PERIOD_RU[value]}
-        </button>
-      ))}
     </div>
   );
 }

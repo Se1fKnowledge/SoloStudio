@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { taskStatusFields } from './catalog';
-import { clients, projects, taskTags, tasks, workSessions } from '../db/schema';
-import { tagsByTask } from './tags';
+import { clients, projects, tasks, workSessions } from '../db/schema';
+import { replaceTags, tagsByTask } from './tags';
 import type { BoardCard, BoardFilter, TaskRow, TaskStatus } from '../../src/shared/ipc-api';
 
 /**
@@ -146,11 +146,5 @@ export function setTaskBillable(id: string, isBillable: boolean): TaskRow {
 
 /** Заменить теги задачи (БТ1.9). */
 export function setTaskTags(id: string, tagIds: string[]): void {
-  const db = openDatabase();
-  db.transaction((tx) => {
-    tx.delete(taskTags).where(eq(taskTags.taskId, id)).run();
-    for (const tagId of [...new Set(tagIds)]) {
-      tx.insert(taskTags).values({ taskId: id, tagId }).run();
-    }
-  });
+  openDatabase().transaction((tx) => replaceTags(tx, 'task', id, tagIds));
 }

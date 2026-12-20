@@ -1,3 +1,4 @@
+import { DateStepper } from '@shared/ui/PeriodToolbar';
 import {
   useEffect,
   useRef,
@@ -15,11 +16,9 @@ import {
   dayKey,
   formatClock,
   formatMinutesOfDay,
-  humanWeek,
   minutesOfDay,
   shortDay,
   startOfDay,
-  startOfWeek,
   weekdayShort
 } from '@shared/dates';
 import {
@@ -34,7 +33,6 @@ import {
   type Lane,
   type StepMinutes
 } from '@shared/grid';
-import { smallButton } from '@shared/ui/Field';
 import type { SessionInput, SessionView } from '@shared/ipc-api';
 import { stepOf, useTimer } from '../../store/timer';
 import { SessionForm } from './SessionForm';
@@ -210,19 +208,12 @@ export function WeekGrid({ filter }: { filter: TimeFilter }): ReactElement {
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-app border border-line bg-surface">
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
-        <button className={smallButton} onClick={() => void setWeek(addDays(weekStart, -7))}>
-          ← неделя
-        </button>
-        <span className="font-medium">{humanWeek(weekStart)}</span>
-        <button className={smallButton} onClick={() => void setWeek(addDays(weekStart, 7))}>
-          неделя →
-        </button>
-        {weekStart !== startOfWeek(today) && (
-          <button className={smallButton} onClick={() => void setWeek(startOfWeek(today))}>
-            к текущей неделе
-          </button>
-        )}
-
+        <DateStepper
+          unit="week"
+          from={weekStart}
+          today={today}
+          onChange={(value) => void setWeek(value)}
+        />
         <span className="ml-auto text-sm text-ink-2">
           {filtered && `Показано ${shown} из ${weekRows.length} · `}
           {filtered ? 'за всю неделю' : 'за неделю'} {formatMinutes(weekMinutes)}

@@ -14,14 +14,16 @@ import type { AppSettings, PlanMove, PlanRow } from '@shared/ipc-api';
 interface PlanStoreState {
   rows: PlanRow[];
   settings: AppSettings | null;
-  /** Первый день показанного отрезка шкалы, всегда понедельник. */
+  /** Начало шкалы. В режиме полных недель это понедельник. */
   from: string;
+  customLength: number | null;
   busy: boolean;
   error: string | null;
 
   load: () => Promise<void>;
   move: (input: PlanMove) => Promise<void>;
   setFrom: (from: string) => void;
+  setCustomLength: (length: number | null) => void;
   setWeeks: (weeks: number) => Promise<void>;
   setPlan: (id: string, from: string | null, to: string | null) => Promise<void>;
   dismissError: () => void;
@@ -66,6 +68,7 @@ function createPlan(projectId: string | null) {
       rows: [],
       settings: null,
       from: startOfWeek(dayKey(Date.now())),
+      customLength: null,
       busy: false,
       error: null,
 
@@ -73,7 +76,7 @@ function createPlan(projectId: string | null) {
         guard(async () => {
           const settings = await api().settings.get();
           if (get().settings?.timeZone !== settings.timeZone)
-            set({ from: startOfWeek(dayKey(Date.now())) });
+            set({ from: startOfWeek(dayKey(Date.now())), customLength: null });
           set({ settings });
           await reload();
         }),
@@ -85,6 +88,7 @@ function createPlan(projectId: string | null) {
         }),
 
       setFrom: (from) => set({ from }),
+      setCustomLength: (customLength) => set({ customLength }),
 
       setWeeks: (weeks) =>
         guard(async () => {

@@ -1,3 +1,4 @@
+import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
@@ -93,12 +94,7 @@ export function RateChangeDialog({
           <input className={inputClass} value={rate} onChange={(e) => setRate(e.target.value)} autoFocus />
         </Field>
         <Field label="Действует с" hint="дата попадёт в историю ставок">
-          <input
-            type="date"
-            className={inputClass}
-            value={effectiveFrom}
-            onChange={(e) => setEffectiveFrom(e.target.value)}
-          />
+          <DateField label="Тариф действует с" value={effectiveFrom} onChange={setEffectiveFrom} />
         </Field>
       </div>
 
@@ -120,10 +116,10 @@ export function RateChangeDialog({
       {scope === 'period' && (
         <div className="grid grid-cols-2 gap-3">
           <Field label="Период с">
-            <input type="date" className={inputClass} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <DateField label="Период с" value={from} onChange={setFrom} />
           </Field>
           <Field label="по включительно">
-            <input type="date" className={inputClass} value={to} onChange={(e) => setTo(e.target.value)} />
+            <DateField label="Период по" value={to} onChange={setTo} min={from} />
           </Field>
         </div>
       )}

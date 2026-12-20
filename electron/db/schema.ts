@@ -1,4 +1,12 @@
-import { sqliteTable, text, integer, index, primaryKey } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import {
+  sqliteTable,
+  text,
+  integer,
+  index,
+  primaryKey,
+  uniqueIndex
+} from 'drizzle-orm/sqlite-core';
 import type { ClientContact, ClientResource } from '../../src/shared/client-profile';
 
 /**
@@ -172,13 +180,24 @@ export const tasks = sqliteTable(
   ]
 );
 
-/** Метка. Одна и та же метка может стоять и на проекте, и на задаче. */
-export const tags = sqliteTable('tags', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull().unique(),
-  colour: text('colour').notNull().default('#8b96ff'),
-  createdAt: integer('created_at').notNull()
-});
+/** Старые теги без области распределяются при открытии и импорте. */
+export const tags = sqliteTable(
+  'tags',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope'),
+    name: text('name').notNull(),
+    outlined: integer('outlined').notNull().default(0),
+    archivedAt: integer('archived_at'),
+    colour: text('colour').notNull().default('#8b96ff'),
+    createdAt: integer('created_at').notNull()
+  },
+  (table) => [
+    uniqueIndex('tags_scope_name_unique')
+      .on(table.scope, table.name)
+      .where(sql`${table.archivedAt} is null`)
+  ]
+);
 
 export const taskTags = sqliteTable(
   'task_tags',

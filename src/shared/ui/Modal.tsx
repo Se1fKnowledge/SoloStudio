@@ -28,6 +28,7 @@ export function Modal({
       className="studio-modal m-auto w-full max-w-lg rounded-app border border-line bg-surface text-ink shadow-xl"
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose?.();
       }}
     >

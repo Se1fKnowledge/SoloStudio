@@ -1,3 +1,4 @@
+import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
@@ -128,12 +129,7 @@ export function MoneyForm({
             />
           </Field>
           <Field label={isExpense ? 'Когда потрачено' : 'Когда пришло'}>
-            <input
-              type="date"
-              className={inputClass}
-              value={day}
-              onChange={(event) => setDay(event.target.value)}
-            />
+            <DateField label="Дата операции" value={day} onChange={setDay} />
           </Field>
         </div>
 

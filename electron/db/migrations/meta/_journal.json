@@ -57,6 +57,13 @@
       "when": 1797512781503,
       "tag": "0007_client_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797791478898,
+      "tag": "0008_tag_scopes",
+      "breakpoints": true
     }
   ]
 }

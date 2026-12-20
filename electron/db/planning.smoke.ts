@@ -222,7 +222,7 @@ export async function planningChecks(window: BrowserWindow) {
     await enter('Поиск задач', 'анализ проекта');
     await wait(() => !document.body.innerText.includes('Задача 1'), 'поиск внутри проекта');
     await click('Сбросить');
-    await click('← к списку');
+    await click('К списку');
     await enter('Состояние проекта', 'complete');
     await wait(() => document.body.innerText.includes('По выбранным условиям проектов нет'), 'состояние проекта');
     await click('Сбросить');
@@ -255,7 +255,7 @@ export async function planningChecks(window: BrowserWindow) {
     await enter('Задача в учёте времени', ids[0]);
     await wait(() => !document.querySelector('[data-session]') && document.body.innerText.includes('По выбранным условиям за неделю записей нет'), 'пустая выборка времени');
     if (document.querySelector('.timer-panel select').value) throw new Error('Фильтр изменил таймер');
-    await click('Список за день');
+    await click('Список отрезков');
     await wait(() => !find('Проект в учёте времени').value && document.body.innerText.includes('Первый вариант макета'), 'независимый журнал дня');
     await enter('Проект в учёте времени', 'none');
     await wait(() => document.body.innerText.includes('По выбранным условиям за день записей нет'), 'пустой фильтр дня');

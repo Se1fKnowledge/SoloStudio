@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { splitLegacyTags } from '../db/tag-scopes';
 import { rawConnection } from '../db';
 import { CONTACT_TYPES, LINK_CATEGORIES } from '../../src/shared/client-profile';
 import type { BackupSummary } from '../../src/shared/ipc-api';
@@ -250,6 +251,7 @@ export function importBackup(backup: BackupFile): { snapshot: string } {
         }
       }
 
+      splitLegacyTags(sqlite);
       const broken = sqlite.prepare('PRAGMA foreign_key_check').all();
       if (broken.length > 0) {
         throw new Error(

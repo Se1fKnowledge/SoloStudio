@@ -1,3 +1,4 @@
+import { DateField } from '@shared/ui/Calendar';
 import { useState, type ReactElement } from 'react';
 import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, primaryButton } from '@shared/ui/Field';
@@ -37,7 +38,7 @@ export function SessionForm({
   endMinutes?: number;
   onClose: () => void;
 }): ReactElement {
-  const { saveSession, removeSession, busy, error } = useTimer();
+  const { saveSession, removeSession, refresh, busy, error } = useTimer();
 
   const [dayValue, setDayValue] = useState(() =>
     initial === null ? day : dayKey(initial.startedAt)
@@ -112,13 +113,12 @@ export function SessionForm({
 
         <div className="grid grid-cols-4 gap-3">
           <Field label="День">
-            <input
-              type="date"
-              className={inputClass}
+            <DateField
+              label="День работы"
               value={dayValue}
-              onChange={(event) => {
+              onChange={(day) => {
                 resetDuration();
-                setDayValue(event.target.value);
+                setDayValue(day);
               }}
             />
           </Field>
@@ -184,7 +184,13 @@ export function SessionForm({
           )}
         </p>
 
-        <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
+        <TagPicker
+          scope="session"
+          onCatalogChange={() => void refresh()}
+          onPending={setTagPending}
+          selected={tagIds}
+          onChange={setTagIds}
+        />
 
         <Field label="Описание" hint="попадёт в отчёт клиенту">
           <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} />

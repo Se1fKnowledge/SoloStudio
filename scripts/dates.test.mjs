@@ -1,6 +1,7 @@
 // Запуск из корня проекта (Node.js 22.6+): node --experimental-strip-types scripts/dates.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { rangeFor, shiftRange } from '../src/shared/periods.ts';
 import {
   endOfDay,
   startOfDay,
@@ -79,4 +80,30 @@ test('Денежные итоги объединяют только записи
       { currency: 'RUB', amountMinor: 100000 }
     ]
   );
+});
+
+test('Переходы по календарным периодам сохраняют полные границы', () => {
+  for (const [unit, date, from, to] of [
+    ['day', '2026-03-28', '2026-03-29', '2026-03-29'],
+    ['week', '2026-12-27', '2026-12-28', '2027-01-03'],
+    ['month', '2024-01-31', '2024-02-01', '2024-02-29'],
+    ['quarter', '2026-11-05', '2027-01-01', '2027-03-31'],
+    ['year', '2023-08-31', '2024-01-01', '2024-12-31']
+  ]) {
+    const current = rangeFor(unit, date);
+    const next = shiftRange(unit, current, 1);
+    assert.deepEqual(next, { from, to });
+    assert.deepEqual(shiftRange(unit, next, -1), current);
+  }
+});
+
+test('Свой период сдвигается на число дат с учётом обеих границ и смены времени', () => {
+  const range = { from: '2026-10-24', to: '2026-10-26' };
+  const next = shiftRange('custom', range, 1);
+  assert.deepEqual(next, { from: '2026-10-27', to: '2026-10-29' });
+  assert.deepEqual(shiftRange('custom', next, -1), range);
+  assert.deepEqual(shiftRange('custom', { from: '2026-01-01', to: '2026-01-01' }, -1), {
+    from: '2025-12-31',
+    to: '2025-12-31'
+  });
 });

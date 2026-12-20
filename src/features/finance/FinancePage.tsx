@@ -1,10 +1,12 @@
+import { PERIOD_PRESET_RU } from '@shared/periods';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
 import { useToday } from '@/clock';
 import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, shortDay, daysBetween, isCalendarDay } from '@shared/dates';
-import { PERIOD_PRESETS as PRESETS, PERIOD_PRESET_RU as PRESET_RU } from '@shared/periods';
+import { PeriodToolbar } from '@shared/ui/PeriodToolbar';
+import { EditButton } from '@shared/ui/Navigation';
 import { usePeriodFilter } from '../../store/periodFilter';
 import { Donut, StackedColumns, type Column } from '@shared/ui/Charts';
 import { plainButton, smallButton } from '@shared/ui/Field';
@@ -42,7 +44,8 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
   const today = useToday();
   const { clientId, projectId } = scope;
   const areaKey = projectId ?? clientId ?? 'global';
-  const { preset, range, choose, setRange } = usePeriodFilter('money:' + areaKey, today);
+  const control = usePeriodFilter('money:' + areaKey, today);
+  const { range } = control;
 
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [income, setIncome] = useState<IncomeChart | null>(null);
@@ -87,44 +90,7 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
       {error !== null && <p className="text-sm text-danger">{error}</p>}
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-1 rounded-lg border border-line bg-surface p-1">
-          {PRESETS.map((value) => (
-            <button
-              key={value}
-              onClick={() => choose(value)}
-              className={`rounded px-2.5 py-1 text-xs ${
-                preset === value
-                  ? 'bg-accent/15 font-medium text-accent'
-                  : 'text-ink-2 hover:bg-surface-2'
-              }`}
-            >
-              {PRESET_RU[value]}
-            </button>
-          ))}
-        </div>
-
-        {preset === 'custom' && (
-          <div className="flex items-center gap-2 text-sm">
-            <input
-              type="date"
-              className="rounded-lg border border-line bg-surface px-2 py-1.5"
-              value={range.from}
-              onChange={(event) => setRange({ ...range, from: event.target.value })}
-            />
-            <span className="text-ink-3">—</span>
-            <input
-              type="date"
-              className="rounded-lg border border-line bg-surface px-2 py-1.5"
-              value={range.to}
-              onChange={(event) => setRange({ ...range, to: event.target.value })}
-            />
-          </div>
-        )}
-
-        <span className="text-xs text-ink-3">
-          {humanDay(range.from)} — {humanDay(range.to)}
-        </span>
-
+        <PeriodToolbar control={control} />
         <div className="ml-auto flex gap-2">
           <button className={plainButton} onClick={() => setForm({ kind: 'expense', row: null })}>
             + расход
@@ -270,7 +236,9 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
                       )
                     : formatMinutes(row.series.reduce((sum, s) => sum + s.minutes, 0))
                 }
-                caption={income.currencies.length > 1 ? row.currency : PRESET_RU[preset]}
+                caption={
+                  income.currencies.length > 1 ? row.currency : PERIOD_PRESET_RU[control.preset]
+                }
               />
             </div>
           ))}
@@ -375,9 +343,11 @@ export function FinancePage({ scope = WHOLE_SCOPE }: { scope?: FinanceScope }): 
               {formatMinor(row.amountMinor, row.currency)}
             </span>
             <span className="flex justify-end gap-1">
-              <button className={smallButton} onClick={() => setForm({ kind: row.kind, row })}>
-                правка
-              </button>
+              <EditButton
+                compact
+                label="Изменить операцию"
+                onClick={() => setForm({ kind: row.kind, row })}
+              />
               <button
                 className={smallButton}
                 onClick={() => {

@@ -1,8 +1,8 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, tasks, taskTags } from '../db/schema';
+import { clients, projects, tasks } from '../db/schema';
 import { newId } from './ids';
-import { setClientTags } from './overview';
+import { replaceTags } from './tags';
 import { isCalendarDay } from '../../src/shared/dates';
 import { parseMinor } from '../../src/shared/money';
 import {
@@ -105,8 +105,10 @@ export function createClient(input: ClientInput): ClientRow {
     createdAt: Date.now(),
     archivedAt: null
   };
-  db.insert(clients).values(row).run();
-  setClientTags(row.id, input.tagIds);
+  db.transaction((tx) => {
+    tx.insert(clients).values(row).run();
+    replaceTags(tx, 'client', row.id, input.tagIds);
+  });
   return row;
 }
 
@@ -123,11 +125,11 @@ function normaliseAvatar(avatar: string | null): string | null {
 
 export function updateClient(id: string, input: ClientInput): ClientRow {
   const db = openDatabase();
-  db.update(clients)
-    .set({ ...clientFields(input, getClient(id)), note: input.note?.trim() })
-    .where(eq(clients.id, id))
-    .run();
-  setClientTags(id, input.tagIds);
+  const values = { ...clientFields(input, getClient(id)), note: input.note?.trim() };
+  db.transaction((tx) => {
+    tx.update(clients).set(values).where(eq(clients.id, id)).run();
+    replaceTags(tx, 'client', id, input.tagIds);
+  });
   return getClient(id);
 }
 
@@ -203,13 +205,19 @@ export function createProject(input: ProjectInput): ProjectRow {
     createdAt: Date.now(),
     archivedAt: null
   };
-  db.insert(projects).values(row).run();
+  db.transaction((tx) => {
+    tx.insert(projects).values(row).run();
+    replaceTags(tx, 'project', row.id, input.tagIds);
+  });
   return row as ProjectRow;
 }
 
 export function updateProject(id: string, input: ProjectInput): ProjectRow {
   const db = openDatabase();
-  db.update(projects).set(projectFields(input)).where(eq(projects.id, id)).run();
+  db.transaction((tx) => {
+    tx.update(projects).set(projectFields(input)).where(eq(projects.id, id)).run();
+    replaceTags(tx, 'project', id, input.tagIds);
+  });
   return getProject(id);
 }
 
@@ -239,12 +247,6 @@ function getTask(id: string): TaskRow {
   const row = db.select().from(tasks).where(eq(tasks.id, id)).get();
   if (!row) throw new Error('Задача не найдена');
   return row as TaskRow;
-}
-
-function writeTags(tx: ReturnType<typeof openDatabase>, id: string, ids?: string[]): void {
-  if (ids === undefined) return;
-  tx.delete(taskTags).where(eq(taskTags.taskId, id)).run();
-  for (const tagId of new Set(ids)) tx.insert(taskTags).values({ taskId: id, tagId }).run();
 }
 
 /** Сортировка внутри «Готово» и правка текста не меняют период начисления. */
@@ -299,7 +301,7 @@ export function createTask(input: TaskInput): TaskRow {
   };
   db.transaction((tx) => {
     tx.insert(tasks).values(row).run();
-    writeTags(tx, row.id, input.tagIds);
+    replaceTags(tx, 'task', row.id, input.tagIds);
   });
   return row as TaskRow;
 }
@@ -310,8 +312,11 @@ export function updateTask(id: string, input: TaskInput): TaskRow {
   const previous = getTask(id);
   if (previous.projectId !== project.id) throw new Error('У задачи другой проект');
   db.transaction((tx) => {
-    tx.update(tasks).set(taskFields(input, project.currency, previous)).where(eq(tasks.id, id)).run();
-    writeTags(tx, id, input.tagIds);
+    tx.update(tasks)
+      .set(taskFields(input, project.currency, previous))
+      .where(eq(tasks.id, id))
+      .run();
+    replaceTags(tx, 'task', id, input.tagIds);
   });
   return getTask(id);
 }

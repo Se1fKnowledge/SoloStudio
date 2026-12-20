@@ -1,3 +1,4 @@
+import { DateField } from '@shared/ui/Calendar';
 import { useState, type ReactElement } from 'react';
 import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, plainButton, primaryButton } from '@shared/ui/Field';
@@ -50,14 +51,24 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
       </p>
       <p className="mb-4 text-sm text-ink-3">Время не потеряно. Выберите, что с ним сделать.</p>
 
-      <Field label="Если закрывать — каким временем">
-        <input
-          type="datetime-local"
-          className={inputClass}
-          value={endedAt}
-          onChange={(event) => setEndedAt(event.target.value)}
-        />
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Дата окончания">
+          <DateField
+            label="Дата окончания"
+            value={endedAt.slice(0, 10)}
+            onChange={(value) => setEndedAt(value + 'T' + endedAt.slice(11))}
+          />
+        </Field>
+        <Field label="Время окончания">
+          <input
+            type="time"
+            aria-label="Время окончания"
+            className={inputClass}
+            value={endedAt.slice(11)}
+            onChange={(e) => setEndedAt(endedAt.slice(0, 11) + e.target.value)}
+          />
+        </Field>
+      </div>
 
       {(error || end === null || end < session.startedAt) && (
         <p role="alert" className="text-danger">
