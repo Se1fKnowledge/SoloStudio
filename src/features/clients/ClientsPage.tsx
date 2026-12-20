@@ -4,9 +4,11 @@ import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, dayKey } from '@shared/dates';
 import { Avatar } from '@shared/ui/Avatar';
+import { contactRows } from '@shared/client-profile';
+import { ContactChips, ProfileDetails } from './ProfileDetails';
 import { SearchField } from '@shared/ui/Filters';
 import { createScreenState } from '../../store/screenState';
-import { Donut, Bars } from '@shared/ui/Charts';
+import { Donut, sliceColour } from '@shared/ui/Charts';
 import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   PERIODS,
@@ -27,9 +29,8 @@ const usePeriod = createScreenState<Period>('month');
 /**
  * Клиенты: список, сводка по заработку и карточка конкретного клиента.
  *
- * Деньги здесь всегда за выбранный срок и всегда из рабочих сессий: у сессии
- * хранится снимок ставки и стоимости, поэтому сумма за прошлый месяц не
- * меняется от того, что сегодня поменялся тариф.
+ * Деньги берём из сводки за выбранный срок. В ней уже учтены суммы
+ * рабочих сессий и завершённых задач с фиксированной ценой.
  */
 export function ClientsPage(): ReactElement {
   const [period, setPeriod] = usePeriod();
@@ -38,7 +39,7 @@ export function ClientsPage(): ReactElement {
   const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [form, setForm] = useState<{ card: ClientCard | null } | null>(null);
+  const [form, setForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function reload(): void {
@@ -75,10 +76,20 @@ export function ClientsPage(): ReactElement {
   const totalAmount = formatTotals(cards.flatMap((card) => card.totals));
   const totalMinutes = cards.reduce((sum, card) => sum + card.minutes, 0);
   const currencies = [...new Set(slices.map((s) => s.currency))];
+  // Доля времени и доля дохода могут идти в разном порядке и даже иметь
+  // разный состав клиентов. Цвет привязываем к клиенту на всей странице.
+  const colours = new Map(cards.map((card, i) => [card.id, sliceColour(i, true)]));
   const search = query.trim().toLocaleLowerCase();
-  const visible = cards.filter((card) =>
-    [card.name, card.contact].some((text) => text.toLocaleLowerCase().includes(search))
-  );
+  const visible = cards
+    .map((card) => ({
+      ...card,
+      preview: contactRows(card.contacts ?? card.contact)
+        .map((row) => row.value)
+        .join(' · ')
+    }))
+    .filter((card) =>
+      [card.name, card.preview].some((text) => text.toLocaleLowerCase().includes(search))
+    );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
@@ -86,7 +97,7 @@ export function ClientsPage(): ReactElement {
 
       <div className="flex flex-wrap items-center gap-3">
         <PeriodPicker period={period} onChange={setPeriod} />
-        <button className={primaryButton} onClick={() => setForm({ card: null })}>
+        <button className={primaryButton} onClick={() => setForm(true)}>
           + Новый клиент
         </button>
         <span className="ml-auto text-sm text-ink-2">
@@ -95,7 +106,10 @@ export function ClientsPage(): ReactElement {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-app border border-line bg-surface p-4">
+        <section
+          aria-label="Заработок по клиентам"
+          className="min-w-0 space-y-3 rounded-app border border-line bg-surface p-4"
+        >
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
             Заработок по клиентам
           </h2>
@@ -107,9 +121,12 @@ export function ClientsPage(): ReactElement {
             return (
               <Donut
                 key={code}
+                showShares
+                size={168}
                 slices={rows.map((row) => ({
                   id: row.id,
                   label: row.label,
+                  colour: colours.get(row.id),
                   value: row.amountMinor,
                   hint: formatMinor(row.amountMinor, code)
                 }))}
@@ -120,20 +137,33 @@ export function ClientsPage(): ReactElement {
           })}
         </section>
 
-        <section className="rounded-app border border-line bg-surface p-4">
+        <section
+          aria-label="Время по клиентам"
+          className="min-w-0 rounded-app border border-line bg-surface p-4"
+        >
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
             Время по клиентам
           </h2>
-          <Bars
-            slices={cards
-              .filter((card) => card.minutes > 0)
-              .map((card) => ({
-                id: card.id,
-                label: card.name,
-                value: card.minutes,
-                hint: formatMinutes(card.minutes)
-              }))}
-          />
+          {totalMinutes === 0 ? (
+            <p className="my-6 text-sm text-ink-3">За этот период нет записей времени.</p>
+          ) : (
+            <Donut
+              showShares
+              size={168}
+              total={formatMinutes(totalMinutes)}
+              caption={PERIOD_RU[period]}
+              slices={cards
+                .filter((card) => card.minutes > 0)
+                .sort((a, b) => b.minutes - a.minutes)
+                .map((card) => ({
+                  id: card.id,
+                  label: card.name,
+                  colour: colours.get(card.id),
+                  value: card.minutes,
+                  hint: formatMinutes(card.minutes)
+                }))}
+            />
+          )}
         </section>
       </div>
 
@@ -181,8 +211,8 @@ export function ClientsPage(): ReactElement {
                   <span className="truncate text-sm font-medium">{card.name}</span>
                   <TagDots tags={card.tags} />
                 </span>
-                {card.contact !== '' && (
-                  <span className="block truncate text-[11px] text-ink-3">{card.contact}</span>
+                {card.preview !== '' && (
+                  <span className="block truncate text-[11px] text-ink-3">{card.preview}</span>
                 )}
               </span>
             </span>
@@ -203,25 +233,11 @@ export function ClientsPage(): ReactElement {
 
       <ActivityTable rows={activity} />
 
-      {form !== null && (
+      {form && (
         <ClientForm
-          initial={
-            form.card === null
-              ? null
-              : {
-                  id: form.card.id,
-                  name: form.card.name,
-                  contact: form.card.contact,
-                  note: form.card.note,
-                  avatar: form.card.avatar,
-                  links: form.card.links,
-                  createdAt: 0,
-                  archivedAt: null
-                }
-          }
-          initialTagIds={form.card?.tags.map((tag) => tag.id) ?? []}
+          initial={null}
           onClose={() => {
-            setForm(null);
+            setForm(false);
             reload();
           }}
         />
@@ -276,10 +292,6 @@ function ClientCardView({
     );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю карточку…</p>;
 
-  const links = detail.links
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
   const totalAmount = formatTotals(detail.projects.flatMap((project) => project.totals));
   const totalMinutes = detail.projects.reduce((sum, project) => sum + project.minutes, 0);
 
@@ -289,7 +301,7 @@ function ClientCardView({
         <button className={smallButton} onClick={onBack}>
           ← к списку
         </button>
-        <span className="text-sm font-medium">{detail.name}</span>
+        <span className="max-w-56 truncate text-sm font-medium">{detail.name}</span>
         <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
           {(
             [
@@ -323,7 +335,7 @@ function ClientCardView({
             <Avatar name={detail.name} avatar={detail.avatar} size={72} />
 
             <div className="min-w-0 flex-1">
-              <h1 className="text-lg font-semibold">{detail.name}</h1>
+              <h1 className="text-lg font-semibold [overflow-wrap:anywhere]">{detail.name}</h1>
               {detail.tags.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {detail.tags.map((tag) => (
@@ -337,23 +349,7 @@ function ClientCardView({
                   ))}
                 </div>
               )}
-              {detail.contact !== '' && <p className="mt-2 text-sm text-ink-2">{detail.contact}</p>}
-              {detail.note !== '' && (
-                <p className="mt-2 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>
-              )}
-              {links.length > 0 && (
-                <ul className="mt-2 space-y-0.5 text-sm">
-                  {links.map((link) => (
-                    // Ссылки открываются в системном браузере: обработчик окна
-                    // в главном процессе уводит чужие адреса наружу.
-                    <li key={link}>
-                      <a className="text-accent hover:underline" href={link}>
-                        {link}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <ContactChips client={detail} />
             </div>
 
             <div className="text-right">
@@ -363,6 +359,11 @@ function ClientCardView({
               </div>
             </div>
           </section>
+
+          <ProfileDetails
+            client={detail}
+            onSaved={(note) => setDetail((current) => current && { ...current, note })}
+          />
 
           <section className="rounded-app border border-line bg-surface">
             <header className="flex items-center justify-between border-b border-line px-4 py-2 font-semibold">
@@ -411,16 +412,7 @@ function ClientCardView({
       )}
       {editing && (
         <ClientForm
-          initial={{
-            id: detail.id,
-            name: detail.name,
-            contact: detail.contact,
-            note: detail.note,
-            avatar: detail.avatar,
-            links: detail.links,
-            createdAt: detail.createdAt,
-            archivedAt: null
-          }}
+          initial={detail}
           initialTagIds={detail.tags.map((tag) => tag.id)}
           onClose={() => {
             setEditing(false);

@@ -18,6 +18,7 @@ import {
   TASK_STATUSES,
   TASK_STATUS_RU,
   type BillingMode,
+  type ClientInput,
   type ClientRow,
   type ProjectRow,
   type ProjectPickerRow,
@@ -30,6 +31,9 @@ import { useCatalog } from '../../store/catalog';
 import { TagPicker } from '../tags/TagPicker';
 import { useTimer } from '../../store/timer';
 import { Avatar } from '@shared/ui/Avatar';
+import { contactRows, linkRows } from '@shared/client-profile';
+import { prepareAvatar } from '../clients/avatar';
+import { ContactFields, ResourceFields } from '../clients/ProfileFields';
 
 /**
  * Закрывать окно можно только после успешного сохранения: иначе при ошибке
@@ -67,22 +71,52 @@ export function ClientForm({
   const saveClient = useCatalog((state) => state.saveClient);
   const busy = useCatalog((state) => state.busy);
   const [name, setName] = useState(initial?.name ?? '');
-  const [contact, setContact] = useState(initial?.contact ?? '');
+  const [contact, setContact] = useState<ClientInput['contact']>(
+    initial?.contacts ?? initial?.contact ?? []
+  );
   const [note, setNote] = useState(initial?.note ?? '');
   const [avatar, setAvatar] = useState<string | null>(initial?.avatar ?? null);
-  const [links, setLinks] = useState(initial?.links ?? '');
+  const [links, setLinks] = useState<ClientInput['links']>(
+    initial?.resources ?? initial?.links ?? []
+  );
   const [tagIds, setTagIds] = useState<string[]>(initialTagIds);
   const [tagPending, setTagPending] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const pending = busy || tagPending || preparing;
+
+  async function chooseAvatar(file: File): Promise<void> {
+    setPreparing(true);
+    setAvatarError(null);
+    try {
+      setAvatar(await prepareAvatar(file));
+    } catch {
+      setAvatarError('Не удалось прочитать фото. Попробуйте другое изображение.');
+    } finally {
+      setPreparing(false);
+    }
+  }
 
   return (
     <Modal title={initial === null ? 'Новый клиент' : 'Клиент'} onClose={onClose}>
       <form
+        onInvalid={(event) => {
+          const invalid = event.currentTarget.querySelector(':invalid');
+          if (invalid === event.target) invalid.scrollIntoView({ block: 'center' });
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy || tagPending) return;
+          if (pending) return;
           void save(
-            () => saveClient(initial?.id ?? null, { name, contact, note, avatar, links, tagIds }),
+            () =>
+              saveClient(initial?.id ?? null, {
+                name,
+                contact,
+                note: initial ? undefined : note,
+                avatar,
+                links,
+                tagIds
+              }),
             onClose
           );
         }}
@@ -90,36 +124,46 @@ export function ClientForm({
         <div className="mb-3 flex items-center gap-3">
           <Avatar name={name} avatar={avatar} size={56} />
           <div className="flex flex-col gap-1">
-            <label className={`${plainButton} cursor-pointer text-xs`}>
-              Выбрать фото
+            <label
+              className={
+                plainButton + ' cursor-pointer text-xs focus-within:ring-2 focus-within:ring-accent'
+              }
+            >
+              {preparing ? 'Обработка фото…' : 'Выбрать фото'}
               <input
                 type="file"
                 accept="image/*"
-                className="hidden"
+                className="sr-only"
+                disabled={pending}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
-                  if (file === undefined) return;
-                  // Читаем на стороне интерфейса: главному процессу файл не
-                  // нужен, в базу уходит уже готовый data-URL.
-                  if (file.size > 512 * 1024) {
-                    setAvatarError('Фото больше 512 КБ — возьмите файл поменьше');
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    setAvatar(typeof reader.result === 'string' ? reader.result : null);
-                    setAvatarError(null);
-                  };
-                  reader.readAsDataURL(file);
+                  event.target.value = '';
+                  if (file) void chooseAvatar(file);
                 }}
               />
             </label>
             {avatar !== null && (
-              <button type="button" className={smallButton} onClick={() => setAvatar(null)}>
-                убрать фото
+              <button
+                type="button"
+                className={smallButton}
+                disabled={pending}
+                onClick={() => {
+                  setAvatar(null);
+                  setAvatarError(null);
+                }}
+              >
+                Убрать фото
               </button>
             )}
-            {avatarError !== null && <span className="text-xs text-danger">{avatarError}</span>}
+          </div>
+          <div className="min-w-0 flex-1 text-xs text-ink-3">
+            {avatarError ? (
+              <span role="alert" className="text-danger">
+                {avatarError}
+              </span>
+            ) : (
+              'Большое фото уменьшится автоматически. Оригинал сохранится без изменений.'
+            )}
           </div>
         </div>
 
@@ -132,36 +176,31 @@ export function ClientForm({
             autoFocus
           />
         </Field>
-        <Field label="Контакт" hint="почта, телеграм — как удобнее связываться">
-          <input
-            className={inputClass}
-            value={contact}
-            onChange={(e) => setContact(e.target.value)}
-          />
-        </Field>
-        <Field label="Ссылки" hint="по одной в строке: репозиторий, макеты, папка с материалами">
-          <textarea
-            className={inputClass}
-            rows={2}
-            value={links}
-            onChange={(e) => setLinks(e.target.value)}
-          />
-        </Field>
+        <ContactFields rows={contactRows(contact)} onChange={setContact} />
+        <ResourceFields
+          rows={linkRows(links)}
+          previous={linkRows(initial?.resources ?? initial?.links ?? '')}
+          onChange={setLinks}
+        />
         <TagPicker onPending={setTagPending} selected={tagIds} onChange={setTagIds} />
-        <Field label="Заметка">
-          <textarea
-            className={inputClass}
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-        </Field>
-        <FormError />
-        <div className={actionsRow}>
+        {initial === null && (
+          <Field label="Заметка">
+            <textarea
+              className={inputClass}
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+        )}
+        <div className={actionsRow + ' items-center'}>
+          <div className="mr-auto">
+            <FormError />
+          </div>
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
+          <button type="submit" className={primaryButton} disabled={pending}>
             Сохранить
           </button>
         </div>

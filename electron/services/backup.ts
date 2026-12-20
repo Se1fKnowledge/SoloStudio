@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { rawConnection } from '../db';
+import { CONTACT_TYPES, LINK_CATEGORIES } from '../../src/shared/client-profile';
 import type { BackupSummary } from '../../src/shared/ipc-api';
 
 /**
@@ -102,6 +103,31 @@ function summarize(backup: BackupFile): BackupSummary {
 /** Больше полугигабайта — это не копия SoloStudio, и читать её в память незачем. */
 const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 
+/** JSON в текстовых столбцах должен разбираться до замены рабочей базы. */
+function validClientList(column: string, value: unknown): boolean {
+  if (value === null) return true;
+  if (typeof value !== 'string') return false;
+  try {
+    const rows: unknown = JSON.parse(value);
+    return (
+      Array.isArray(rows) &&
+      rows.every((row) => {
+        if (!row || typeof row !== 'object') return false;
+        return column === 'contacts_json'
+          ? typeof row.type === 'string' &&
+              Object.hasOwn(CONTACT_TYPES, row.type) &&
+              typeof row.value === 'string'
+          : typeof row.category === 'string' &&
+              Object.hasOwn(LINK_CATEGORIES, row.category) &&
+              typeof row.label === 'string' &&
+              typeof row.url === 'string';
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Прочитать и проверить копию, ничего не меняя.
  *
@@ -149,6 +175,13 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
       for (const [column, value] of Object.entries(row)) {
         if (!columns.has(column)) {
           throw new Error(`В таблице «${table}» неизвестный столбец «${column}»`);
+        }
+        if (
+          table === 'clients' &&
+          (column === 'contacts_json' || column === 'resources_json') &&
+          !validClientList(column, value)
+        ) {
+          throw new Error('В копии повреждены контакты или ссылки клиента');
         }
         if (value !== null && typeof value !== 'string' && typeof value !== 'number') {
           throw new Error(`В таблице «${table}» недопустимое значение в столбце «${column}»`);

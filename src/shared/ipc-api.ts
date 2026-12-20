@@ -9,6 +9,7 @@
  */
 
 import type { ResolvedTheme, ThemeInfo } from './themes';
+import type { ClientContact, ClientResource } from './client-profile';
 
 export type { ResolvedTheme, ThemeInfo };
 
@@ -59,8 +60,10 @@ export interface ClientRow {
   note: string;
   /** Фото как data-URL: картинка живёт в базе и переезжает вместе с ней. */
   avatar: string | null;
-  /** Ссылки на ресурсы клиента, по одной в строке. */
+  /** Исходные текстовые поля сохраняются для клиентов из старых версий. */
   links: string;
+  contacts: ClientContact[] | null;
+  resources: ClientResource[] | null;
   createdAt: number;
   archivedAt: number | null;
 }
@@ -107,10 +110,10 @@ export interface TaskRow {
  *  разбор денег должен жить в одном месте, рядом с расчётами. */
 export interface ClientInput {
   name: string;
-  contact: string;
-  note: string;
+  contact: string | ClientContact[];
+  note?: string;
   avatar: string | null;
-  links: string;
+  links: string | ClientResource[];
   tagIds: string[];
 }
 
@@ -495,13 +498,7 @@ export const PERIOD_RU: Record<Period, string> = {
 export const PERIODS: readonly Period[] = ['month', 'quarter', 'year', 'all'];
 
 /** Строка списка клиентов. */
-export interface ClientCard {
-  id: string;
-  name: string;
-  contact: string;
-  note: string;
-  avatar: string | null;
-  links: string;
+export interface ClientCard extends ClientRow {
   projectsCount: number;
   activeProjectsCount: number;
   minutes: number;
@@ -511,14 +508,7 @@ export interface ClientCard {
 }
 
 /** Карточка клиента вместе с его проектами. */
-export interface ClientDetail {
-  id: string;
-  name: string;
-  contact: string;
-  note: string;
-  avatar: string | null;
-  links: string;
-  createdAt: number;
+export interface ClientDetail extends ClientRow {
   tags: TagRow[];
   projects: {
     id: string;
@@ -735,6 +725,7 @@ export interface SoloStudioApi {
     list(): Promise<ClientRow[]>;
     create(input: ClientInput): Promise<ClientRow>;
     update(id: string, input: ClientInput): Promise<ClientRow>;
+    updateNote(id: string, note: string): Promise<string>;
     setArchived(id: string, archived: boolean): Promise<ClientRow>;
   };
   projects: {
@@ -864,6 +855,7 @@ export const IPC = {
   clientsList: 'clients:list',
   clientsCreate: 'clients:create',
   clientsUpdate: 'clients:update',
+  clientsUpdateNote: 'clients:update-note',
   clientsArchive: 'clients:archive',
 
   projectsList: 'projects:list',

@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { IPC, type AppInfo } from '../src/shared/ipc-api';
+import { externalUrl } from '../src/shared/client-profile';
 import type {
   AppSettings,
   ClientInput,
@@ -135,7 +136,8 @@ function createWindow(): BrowserWindow {
   // Внешние ссылки уходят в системный браузер, а не открываются внутри
   // приложения: окно Electron с чужим сайтом — это лишняя поверхность атаки.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    const target = externalUrl(url);
+    if (target) void shell.openExternal(target).catch(() => console.warn('Не удалось открыть ссылку'));
     return { action: 'deny' };
   });
 
@@ -182,6 +184,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.clientsCreate, (_event, input: ClientInput) => catalog.createClient(input));
   ipcMain.handle(IPC.clientsUpdate, (_event, id: string, input: ClientInput) =>
     catalog.updateClient(id, input)
+  );
+  ipcMain.handle(IPC.clientsUpdateNote, (_event, id: string, note: string) =>
+    catalog.updateClientNote(id, note)
   );
   ipcMain.handle(IPC.clientsArchive, (_event, id: string, archived: boolean) =>
     catalog.setClientArchived(id, archived)

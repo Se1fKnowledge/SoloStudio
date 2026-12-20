@@ -13,6 +13,7 @@ export interface Slice {
   label: string;
   value: number;
   hint: string;
+  colour?: string;
 }
 
 const PALETTE = [
@@ -26,7 +27,9 @@ const PALETTE = [
   '#7ac74f'
 ];
 
-export function sliceColour(index: number): string {
+export function sliceColour(index: number, extendPalette = false): string {
+  if (extendPalette && index >= PALETTE.length)
+    return 'hsl(' + ((index * 137.5) % 360) + ' 62% 58%)';
   return PALETTE[index % PALETTE.length] ?? 'var(--ss-accent)';
 }
 
@@ -41,12 +44,14 @@ export function Donut({
   slices,
   total,
   caption,
+  showShares = false,
   size = 180
 }: {
   slices: Slice[];
   /** Подпись в середине кольца. */
   total: string;
   caption: string;
+  showShares?: boolean;
   size?: number;
 }): ReactElement {
   const sum = slices.reduce((acc, slice) => acc + slice.value, 0);
@@ -58,7 +63,7 @@ export function Donut({
   let offset = 0;
 
   return (
-    <div className="flex items-center gap-4">
+    <div className={showShares ? 'flex flex-wrap items-center gap-4' : 'flex items-center gap-4'}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0">
         <g transform={`rotate(-90 ${radius} ${radius})`}>
           {sum === 0 ? (
@@ -80,7 +85,7 @@ export function Donut({
                   cy={radius}
                   r={inner}
                   fill="none"
-                  stroke={sliceColour(index)}
+                  stroke={slice.colour ?? sliceColour(index)}
                   strokeWidth={stroke}
                   strokeDasharray={`${length} ${circumference - length}`}
                   strokeDashoffset={-offset}
@@ -97,6 +102,8 @@ export function Donut({
           x={radius}
           y={radius - 2}
           textAnchor="middle"
+          textLength={showShares && total.length > 12 ? size * 0.53 : undefined}
+          lengthAdjust="spacingAndGlyphs"
           className="fill-[var(--ss-ink)] text-[13px] font-medium"
         >
           {total}
@@ -111,21 +118,43 @@ export function Donut({
         </text>
       </svg>
 
-      <ul className="min-w-0 flex-1 space-y-1 text-xs">
+      <ul
+        className={
+          showShares
+            ? 'max-h-48 min-w-0 flex-[1_1_10rem] space-y-2 overflow-auto text-xs'
+            : 'min-w-0 flex-1 space-y-1 text-xs'
+        }
+      >
         {slices.length === 0 && <li className="text-ink-3">пока нечего показать</li>}
-        {slices.slice(0, 8).map((slice, index) => (
+        {(showShares ? slices : slices.slice(0, 8)).map((slice, index) => (
           <li key={slice.id} className="flex items-center gap-2">
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-sm"
-              style={{ backgroundColor: sliceColour(index) }}
+              style={{ backgroundColor: slice.colour ?? sliceColour(index) }}
             />
-            <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-            <span className="shrink-0 text-ink-3">{slice.hint}</span>
+            <span className="min-w-0 flex-1" title={slice.label}>
+              <span className="block truncate">{slice.label}</span>
+              {showShares && <span className="text-ink-3">{slice.hint}</span>}
+            </span>
+            {showShares ? (
+              <span className="shrink-0 font-medium tabular-nums">
+                {shareLabel(slice.value, sum)}
+              </span>
+            ) : (
+              <span className="shrink-0 text-ink-3">{slice.hint}</span>
+            )}
           </li>
         ))}
       </ul>
     </div>
   );
+}
+
+function shareLabel(value: number, sum: number): string {
+  const percent = sum ? (value / sum) * 100 : 0;
+  if (percent > 0 && percent < 1) return '<1%';
+  if (percent > 99 && percent < 100) return '>99%';
+  return Math.round(percent) + '%';
 }
 
 /** Горизонтальные полоски: сравнение величин в одном столбце. */

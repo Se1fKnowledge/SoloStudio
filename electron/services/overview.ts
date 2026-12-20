@@ -149,12 +149,7 @@ export function listClientCards(period: Period): ClientCard[] {
     }
 
     return {
-      id: client.id,
-      name: client.name,
-      contact: client.contact,
-      note: client.note,
-      avatar: client.avatar,
-      links: client.links,
+      ...client,
       projectsCount: own.length,
       activeProjectsCount: own.filter((project) => project.completedAt === null).length,
       minutes: sums.minutes,
@@ -182,13 +177,7 @@ export function clientDetail(id: string, period: Period): ClientDetail {
     .all();
 
   return {
-    id: client.id,
-    name: client.name,
-    contact: client.contact,
-    note: client.note,
-    avatar: client.avatar,
-    links: client.links,
-    createdAt: client.createdAt,
+    ...client,
     tags: tagsFor(clientTags, [id]).get(id) ?? [],
     projects: own.map((project) => {
       const value = totals.get(project.id) ?? emptyTotals();

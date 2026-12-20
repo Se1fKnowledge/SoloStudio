@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase, rawConnection } from '.';
 import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
+import { clientChecks } from './clients.smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -517,6 +518,14 @@ function backupChecks(): Record<string, unknown> {
   const oldPlanKept = oldPlan.length === 4 && previousOrder.every((row, i) => row.plan_order === i);
   const rejections = {
     notJson: rejected(join(dir, 'not-json.json')),
+    contacts: rejected(variant('contacts.json', (copy) => {
+      const client = copy.tables.clients?.[0];
+      if (client) client.contacts_json = '[{"value":"no type"}]';
+    })),
+    links: rejected(variant('links.json', (copy) => {
+      const client = copy.tables.clients?.[0];
+      if (client) client.resources_json = 'broken';
+    })),
     future: rejected(variant('future.json', (copy) => (copy.schema += 1))),
     unknownTable: rejected(variant('table.json', (copy) => (copy.tables['чужая'] = []))),
     unknownColumn: rejected(
@@ -1751,6 +1760,7 @@ export async function runRendererSmokeTest(
       );
       report.fixedPrice = fixedPriceChecks();
       report.planning = await planningChecks(window);
+      report.clients = await clientChecks(window);
     }
 
 

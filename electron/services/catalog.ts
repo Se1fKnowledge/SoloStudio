@@ -5,6 +5,13 @@ import { newId } from './ids';
 import { setClientTags } from './overview';
 import { isCalendarDay } from '../../src/shared/dates';
 import { parseMinor } from '../../src/shared/money';
+import {
+  AVATAR_LIMIT,
+  LINK_CATEGORIES,
+  contactError,
+  linkRows,
+  resourceErrors
+} from '../../src/shared/client-profile';
 import type {
   ClientInput,
   ClientRow,
@@ -58,15 +65,43 @@ function getClient(id: string): ClientRow {
   return row;
 }
 
+function clientFields(input: ClientInput, current?: ClientRow) {
+  const contacts =
+    typeof input.contact === 'string'
+      ? null
+      : input.contact.map((row) => {
+          const error = contactError(row);
+          if (error) throw new Error(error);
+          return { type: row.type, value: row.value.trim() };
+        });
+  const previous = linkRows(current?.resources ?? current?.links ?? '');
+  const resources =
+    typeof input.links === 'string'
+      ? null
+      : input.links.map((row) => {
+          if (!Object.hasOwn(LINK_CATEGORIES, row.category))
+            throw new Error('Неизвестная категория ссылки');
+          const errors = resourceErrors(row, previous);
+          if (errors.label || errors.url) throw new Error(errors.label || errors.url);
+          return { category: row.category, label: row.label.trim(), url: row.url.trim() };
+        });
+
+  return {
+    name: requireText(input.name, 'название клиента'),
+    avatar: normaliseAvatar(input.avatar),
+    contact: typeof input.contact === 'string' ? input.contact : '',
+    links: typeof input.links === 'string' ? input.links : '',
+    contacts,
+    resources
+  };
+}
+
 export function createClient(input: ClientInput): ClientRow {
   const db = openDatabase();
   const row = {
     id: newId('cli'),
-    name: requireText(input.name, 'название клиента'),
-    contact: input.contact.trim(),
-    note: input.note.trim(),
-    avatar: normaliseAvatar(input.avatar),
-    links: input.links.trim(),
+    ...clientFields(input),
+    note: input.note?.trim() ?? '',
     createdAt: Date.now(),
     archivedAt: null
   };
@@ -74,15 +109,6 @@ export function createClient(input: ClientInput): ClientRow {
   setClientTags(row.id, input.tagIds);
   return row;
 }
-
-/**
- * Фото клиента приходит data-URL и хранится как есть.
- *
- * Ограничение по размеру стоит здесь, а не в интерфейсе: база — это файл,
- * который пользователь переносит между устройствами, и несколько мегабайт
- * картинки в каждой карточке превратили бы перенос в мучение.
- */
-const AVATAR_LIMIT = 512 * 1024;
 
 function normaliseAvatar(avatar: string | null): string | null {
   if (avatar === null || avatar === '') return null;
@@ -98,17 +124,22 @@ function normaliseAvatar(avatar: string | null): string | null {
 export function updateClient(id: string, input: ClientInput): ClientRow {
   const db = openDatabase();
   db.update(clients)
-    .set({
-      name: requireText(input.name, 'название клиента'),
-      contact: input.contact.trim(),
-      note: input.note.trim(),
-      avatar: normaliseAvatar(input.avatar),
-      links: input.links.trim()
-    })
+    .set({ ...clientFields(input, getClient(id)), note: input.note?.trim() })
     .where(eq(clients.id, id))
     .run();
   setClientTags(id, input.tagIds);
   return getClient(id);
+}
+
+export function updateClientNote(id: string, note: string): string {
+  const saved = openDatabase()
+    .update(clients)
+    .set({ note: note.trim() })
+    .where(eq(clients.id, id))
+    .returning({ note: clients.note })
+    .get();
+  if (!saved) throw new Error('Клиент не найден');
+  return saved.note;
 }
 
 export function setClientArchived(id: string, archived: boolean): ClientRow {

@@ -74,6 +74,7 @@ const api: SoloStudioApi = {
       ipcRenderer.invoke(IPC.clientsCreate, input) as Promise<ClientRow>,
     update: (id: string, input: ClientInput) =>
       ipcRenderer.invoke(IPC.clientsUpdate, id, input) as Promise<ClientRow>,
+    updateNote: (id, note) => ipcRenderer.invoke(IPC.clientsUpdateNote, id, note) as Promise<string>,
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.clientsArchive, id, archived) as Promise<ClientRow>
   },

@@ -1,4 +1,5 @@
 import { sqliteTable, text, integer, index, primaryKey } from 'drizzle-orm/sqlite-core';
+import type { ClientContact, ClientResource } from '../../src/shared/client-profile';
 
 /**
  * Модель данных SoloStudio.
@@ -36,6 +37,9 @@ export const clients = sqliteTable('clients', {
   avatar: text('avatar'),
   /** Ссылки на ресурсы клиента, по одной в строке. */
   links: text('links').notNull().default(''),
+  // NULL оставляет старое текстовое поле источником данных до правки списка.
+  contacts: text('contacts_json', { mode: 'json' }).$type<ClientContact[]>(),
+  resources: text('resources_json', { mode: 'json' }).$type<ClientResource[]>(),
   createdAt: integer('created_at').notNull(),
   archivedAt: integer('archived_at')
 });
