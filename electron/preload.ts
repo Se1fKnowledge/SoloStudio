@@ -77,7 +77,8 @@ const api: SoloStudioApi = {
   archive: {
     list: () => ipcRenderer.invoke(IPC.archiveList),
     preview: (kind, id) => ipcRenderer.invoke(IPC.archivePreview, kind, id),
-    remove: (kind, id, name, revision) => ipcRenderer.invoke(IPC.archiveRemove, kind, id, name, revision)
+    remove: (kind, id, name, revision) =>
+      ipcRenderer.invoke(IPC.archiveRemove, kind, id, name, revision)
   },
   setProjectStatus: (id, status) => ipcRenderer.invoke(IPC.projectStatus, id, status),
   clients: {

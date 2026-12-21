@@ -259,50 +259,60 @@ export function BoardPage({
     >
       <section className="workspace-context" aria-label="Рабочие пространства">
         <div className="workspace-chooser">
-        {!lockedProjectId && (
-          <label>Проект<select
-            aria-label="Фильтр по проекту"
-            data-active={!!filter.projectId}
-            value={filter.projectId ?? ''}
-            onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
-          >
-            <option value="">все проекты</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.clientName} · {p.name}
-              </option>
-            ))}
-          </select></label>
-        )}
-        {selectedProject && (
-          <>
-            <label>Рабочее пространство<select
-              aria-label="Рабочее пространство проекта"
-              value={board.id}
-              onChange={(event) => {
-                selectBoard(event.target.value);
-                select({ ...defaults, projectId: filter.projectId });
-              }}
-            >
-              {boards.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select></label>
-            <button
-              title="Настроить пространство"
-              aria-label="Настроить пространство"
-              onClick={() => setEditor(board)}
-              className={smallButton}
-            >
-              <Icon name="edit" size={16} /> Настроить
-            </button>
-          </>
-        )}
+          {!lockedProjectId && (
+            <label>
+              Проект
+              <select
+                aria-label="Фильтр по проекту"
+                data-active={!!filter.projectId}
+                value={filter.projectId ?? ''}
+                onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
+              >
+                <option value="">все проекты</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.clientName} · {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {selectedProject && (
+            <>
+              <label>
+                Рабочее пространство
+                <select
+                  aria-label="Рабочее пространство проекта"
+                  value={board.id}
+                  onChange={(event) => {
+                    selectBoard(event.target.value);
+                    select({ ...defaults, projectId: filter.projectId });
+                  }}
+                >
+                  {boards.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                title="Настроить пространство"
+                aria-label="Настроить пространство"
+                onClick={() => setEditor(board)}
+                className={smallButton}
+              >
+                <Icon name="edit" size={16} /> Настроить
+              </button>
+            </>
+          )}
         </div>
         {!!projects.length && (
-          <button aria-label="Создать рабочее пространство" className="workspace-add" onClick={() => setEditor(null)}>
+          <button
+            aria-label="Создать рабочее пространство"
+            className="workspace-add"
+            onClick={() => setEditor(null)}
+          >
             <Icon name="plus" size={15} /> Создать пространство
           </button>
         )}
@@ -400,15 +410,23 @@ export function BoardPage({
           </button>
         </p>
       )}
-      <div className={view === 'list' ? 'task-list' : 'task-board'} ref={boardViewport}
+      <div
+        className={view === 'list' ? 'task-list' : 'task-board'}
+        ref={boardViewport}
         tabIndex={view === 'board' ? 0 : undefined}
         role={view === 'board' ? 'region' : undefined}
-        aria-label={view === 'board' ? 'Колонки задач. Стрелки влево и вправо для прокрутки.' : undefined}
+        aria-label={
+          view === 'board' ? 'Колонки задач. Стрелки влево и вправо для прокрутки.' : undefined
+        }
         onKeyDown={(event) => {
           if (view !== 'board' || event.target !== event.currentTarget) return;
           const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-          if (direction) { event.preventDefault(); event.currentTarget.scrollBy({ left: direction * 300 }); }
-        }}>
+          if (direction) {
+            event.preventDefault();
+            event.currentTarget.scrollBy({ left: direction * 300 });
+          }
+        }}
+      >
         {board.lanes
           .filter((l) => !statusFilter || l.status === statusFilter)
           .map(({ id: status, name: label, status: role }) => {

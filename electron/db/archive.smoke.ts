@@ -24,43 +24,89 @@ function remove(kind: 'task' | 'client' | 'project', id: string) {
 function cascadeChecks() {
   const db = rawConnection();
   // The test runs only against the smoke runner's temporary database.
-  const client = (id: string) => db.prepare('INSERT INTO clients(id,name,created_at) VALUES (?, ?, 1)').run(id,id);
-  const project = (id: string, parent: string) => db.prepare('INSERT INTO projects(id,client_id,name,created_at) VALUES (?,?,?,1)').run(id,parent,id);
-  const task = (id: string, parent: string) => db.prepare('INSERT INTO tasks(id,project_id,title,created_at) VALUES (?,?,?,1)').run(id,parent,id);
-  const session = (id: string, parent: string|null, work: string|null, end: number|null = 2) =>
-    db.prepare('INSERT INTO work_sessions(id,project_id,task_id,started_at,ended_at,created_at) VALUES (?,?,?,1,?,1)').run(id,parent,work,end);
-  const exists = (table: string, id: string) => !!db.prepare('SELECT 1 FROM '+table+' WHERE id=?').get(id);
-  client('cas-client'); client('cas-other');
-  project('cas-a','cas-client'); project('cas-b','cas-client'); project('cas-safe','cas-other');
-  task('cas-a1','cas-a'); task('cas-safe1','cas-safe'); session('cas-direct','cas-a',null);
-  session('cas-taskonly',null,'cas-a1'); session('cas-otherlog','cas-safe','cas-safe1');
-  const first=previewDelete('project','cas-a');
-  assert.deepEqual([first.projects,first.tasks,first.sessions],[1,1,2]);
-  assert.throws(()=>deleteItem('project','cas-a','cas-a ',first.revision));
-  task('cas-late','cas-a');
-  assert.throws(()=>deleteItem('project','cas-a',first.name,first.revision));
-  session('cas-running','cas-a',null,null);
-  assert.throws(()=>remove('client','cas-client'), /таймер/);
+  const client = (id: string) =>
+    db.prepare('INSERT INTO clients(id,name,created_at) VALUES (?, ?, 1)').run(id, id);
+  const project = (id: string, parent: string) =>
+    db
+      .prepare('INSERT INTO projects(id,client_id,name,created_at) VALUES (?,?,?,1)')
+      .run(id, parent, id);
+  const task = (id: string, parent: string) =>
+    db
+      .prepare('INSERT INTO tasks(id,project_id,title,created_at) VALUES (?,?,?,1)')
+      .run(id, parent, id);
+  const session = (
+    id: string,
+    parent: string | null,
+    work: string | null,
+    end: number | null = 2
+  ) =>
+    db
+      .prepare(
+        'INSERT INTO work_sessions(id,project_id,task_id,started_at,ended_at,created_at) VALUES (?,?,?,1,?,1)'
+      )
+      .run(id, parent, work, end);
+  const exists = (table: string, id: string) =>
+    !!db.prepare('SELECT 1 FROM ' + table + ' WHERE id=?').get(id);
+  client('cas-client');
+  client('cas-other');
+  project('cas-a', 'cas-client');
+  project('cas-b', 'cas-client');
+  project('cas-safe', 'cas-other');
+  task('cas-a1', 'cas-a');
+  task('cas-safe1', 'cas-safe');
+  session('cas-direct', 'cas-a', null);
+  session('cas-taskonly', null, 'cas-a1');
+  session('cas-otherlog', 'cas-safe', 'cas-safe1');
+  const first = previewDelete('project', 'cas-a');
+  assert.deepEqual([first.projects, first.tasks, first.sessions], [1, 1, 2]);
+  assert.throws(() => deleteItem('project', 'cas-a', 'cas-a ', first.revision));
+  task('cas-late', 'cas-a');
+  assert.throws(() => deleteItem('project', 'cas-a', first.name, first.revision));
+  session('cas-running', 'cas-a', null, null);
+  assert.throws(() => remove('client', 'cas-client'), /таймер/);
   db.prepare("UPDATE work_sessions SET ended_at=2 WHERE id='cas-running'").run();
-  db.prepare("INSERT INTO payments(id,project_id,amount_minor,paid_on,created_at) VALUES ('cas-payment','cas-a',500,'2026-01-01',1)").run();
-  assert.throws(()=>remove('client','cas-client'), /Поступления/);
-  assert.ok(exists('payments','cas-payment')); assert.ok(exists('tasks','cas-late'));
+  db.prepare(
+    "INSERT INTO payments(id,project_id,amount_minor,paid_on,created_at) VALUES ('cas-payment','cas-a',500,'2026-01-01',1)"
+  ).run();
+  assert.throws(() => remove('client', 'cas-client'), /Поступления/);
+  assert.ok(exists('payments', 'cas-payment'));
+  assert.ok(exists('tasks', 'cas-late'));
   db.prepare("DELETE FROM payments WHERE id='cas-payment'").run();
-  db.prepare("INSERT INTO reports(id,project_id,client_id,number,period_from,period_to,issued_at,snapshot,created_at) VALUES ('cas-report','cas-a','cas-client',1,'2026-01-01','2026-01-02',1,'{}',1)").run();
-  assert.throws(()=>remove('project','cas-a'),/отчеты/);
+  db.prepare(
+    "INSERT INTO reports(id,project_id,client_id,number,period_from,period_to,issued_at,snapshot,created_at) VALUES ('cas-report','cas-a','cas-client',1,'2026-01-01','2026-01-02',1,'{}',1)"
+  ).run();
+  assert.throws(() => remove('project', 'cas-a'), /отчеты/);
   db.prepare("DELETE FROM reports WHERE id='cas-report'").run();
-  db.exec("CREATE TEMP TRIGGER cas_stop BEFORE DELETE ON tasks WHEN OLD.id='cas-a1' BEGIN SELECT RAISE(ABORT,'smoke rollback'); END;");
-  assert.throws(()=>remove('project','cas-a'), /smoke rollback/);
-  assert.ok(exists('work_sessions','cas-direct')); assert.ok(exists('work_sessions','cas-taskonly'));
+  db.exec(
+    "CREATE TEMP TRIGGER cas_stop BEFORE DELETE ON tasks WHEN OLD.id='cas-a1' BEGIN SELECT RAISE(ABORT,'smoke rollback'); END;"
+  );
+  assert.throws(() => remove('project', 'cas-a'), /smoke rollback/);
+  assert.ok(exists('work_sessions', 'cas-direct'));
+  assert.ok(exists('work_sessions', 'cas-taskonly'));
   db.exec('DROP TRIGGER cas_stop');
-  remove('project','cas-a');
-  assert.ok(!exists('tasks','cas-a1')&&!exists('work_sessions','cas-direct')&&!exists('work_sessions','cas-taskonly'));
-  assert.ok(exists('clients','cas-client')&&exists('projects','cas-b'));
-  task('cas-b1','cas-b'); session('cas-b-log','cas-b','cas-b1'); remove('client','cas-client');
-  assert.ok(!exists('clients','cas-client')&&!exists('projects','cas-b')&&!exists('tasks','cas-b1')&&!exists('work_sessions','cas-b-log'));
-  assert.ok(exists('clients','cas-other')&&exists('tasks','cas-safe1')&&exists('work_sessions','cas-otherlog'));
-  assert.deepEqual(db.pragma('foreign_key_check'),[]);
-  remove('client','cas-other');
+  remove('project', 'cas-a');
+  assert.ok(
+    !exists('tasks', 'cas-a1') &&
+      !exists('work_sessions', 'cas-direct') &&
+      !exists('work_sessions', 'cas-taskonly')
+  );
+  assert.ok(exists('clients', 'cas-client') && exists('projects', 'cas-b'));
+  task('cas-b1', 'cas-b');
+  session('cas-b-log', 'cas-b', 'cas-b1');
+  remove('client', 'cas-client');
+  assert.ok(
+    !exists('clients', 'cas-client') &&
+      !exists('projects', 'cas-b') &&
+      !exists('tasks', 'cas-b1') &&
+      !exists('work_sessions', 'cas-b-log')
+  );
+  assert.ok(
+    exists('clients', 'cas-other') &&
+      exists('tasks', 'cas-safe1') &&
+      exists('work_sessions', 'cas-otherlog')
+  );
+  assert.deepEqual(db.pragma('foreign_key_check'), []);
+  remove('client', 'cas-other');
 }
 
 export function archiveChecks() {

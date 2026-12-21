@@ -214,7 +214,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.archiveList, archivedItems);
   ipcMain.handle(IPC.archivePreview, (_event, kind, id) => previewDelete(kind, id));
-  ipcMain.handle(IPC.archiveRemove, (_event, kind, id, name, revision) => deleteItem(kind, id, name, revision));
+  ipcMain.handle(IPC.archiveRemove, (_event, kind, id, name, revision) =>
+    deleteItem(kind, id, name, revision)
+  );
   ipcMain.handle(IPC.projectStatus, (_event, id, status) => overview.setProjectStatus(id, status));
   ipcMain.handle(IPC.clientsList, () => {
     const rows = catalog.listClients();

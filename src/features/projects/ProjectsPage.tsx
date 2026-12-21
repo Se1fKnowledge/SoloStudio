@@ -322,80 +322,122 @@ export function ProjectCardView({
           <h1>{detail.name}</h1>
           <p>{detail.clientName}</p>
         </div>
-        <div className="project-edit"><EditButton label="Изменить проект" onClick={() => setEditing(true)} /></div>
+        <div className="project-edit">
+          <EditButton label="Изменить проект" onClick={() => setEditing(true)} />
+        </div>
       </header>
-              <nav className="project-nav" aria-label="Разделы проекта">
-          {INNER_TABS.map((item) => (
-            <button
-              key={item.id}
-              aria-current={tab === item.id ? "page" : undefined}
-              onClick={() => {
-                setTab(item.id);
-                reload();
-              }}
-              className={`rounded px-3 py-1 text-xs ${
-                tab === item.id
-                  ? 'bg-accent/15 font-medium text-accent'
-                  : 'text-ink-2 hover:bg-surface-2'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+      <nav className="project-nav" aria-label="Разделы проекта">
+        {INNER_TABS.map((item) => (
+          <button
+            key={item.id}
+            aria-current={tab === item.id ? 'page' : undefined}
+            onClick={() => {
+              setTab(item.id);
+              reload();
+            }}
+            className={`rounded px-3 py-1 text-xs ${
+              tab === item.id
+                ? 'bg-accent/15 font-medium text-accent'
+                : 'text-ink-2 hover:bg-surface-2'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
       {(tab === 'overview' || tab === 'dashboard') && (
-        <div className="project-period"><span>Период обзора</span><PeriodToolbar control={control} compact allowAll /></div>
+        <div className="project-period">
+          <span>Период обзора</span>
+          <PeriodToolbar control={control} compact allowAll />
+        </div>
       )}
       {tab === 'overview' && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-auto">
           <section className="project-brief" aria-label="Условия проекта">
-            <header><h2>Условия проекта</h2>          <label className="flex items-center gap-2 text-xs text-ink-2">
-            Статус
-            <select
-              aria-label="Статус проекта"
-              className="rounded-lg border border-line bg-surface px-2 py-2 text-sm text-ink"
-              value={statusOf(detail)}
-              onChange={(event) => {
-                const status = event.target.value as import('@shared/ipc-api').ProjectStatus;
-                if (
-                  detail.fixedFeeMinor &&
-                  (status === 'complete' || detail.completedAt !== null) &&
-                  !window.confirm(
-                    (status === 'complete' ? 'Начислить ' : 'Снять начисление ') +
-                      formatMinor(detail.fixedFeeMinor, detail.currency) +
-                      ' за проект? Платежи и выданные отчёты сохранятся.'
-                  )
-                )
-                  return;
-                void api()
-                  .setProjectStatus(id, status)
-                  .then(reload)
-                  .catch(() => setProblem(true));
-              }}
-            >
-              <option value="active">В работе</option>
-              <option value="paused">Отложен</option>
-              <option value="complete">Завершён</option>
-            </select>
-          </label></header>
+            <header>
+              <h2>Условия проекта</h2>{' '}
+              <label className="flex items-center gap-2 text-xs text-ink-2">
+                Статус
+                <select
+                  aria-label="Статус проекта"
+                  className="rounded-lg border border-line bg-surface px-2 py-2 text-sm text-ink"
+                  value={statusOf(detail)}
+                  onChange={(event) => {
+                    const status = event.target.value as import('@shared/ipc-api').ProjectStatus;
+                    if (
+                      detail.fixedFeeMinor &&
+                      (status === 'complete' || detail.completedAt !== null) &&
+                      !window.confirm(
+                        (status === 'complete' ? 'Начислить ' : 'Снять начисление ') +
+                          formatMinor(detail.fixedFeeMinor, detail.currency) +
+                          ' за проект? Платежи и выданные отчёты сохранятся.'
+                      )
+                    )
+                      return;
+                    void api()
+                      .setProjectStatus(id, status)
+                      .then(reload)
+                      .catch(() => setProblem(true));
+                  }}
+                >
+                  <option value="active">В работе</option>
+                  <option value="paused">Отложен</option>
+                  <option value="complete">Завершён</option>
+                </select>
+              </label>
+            </header>
             <dl>
-              <div><dt>Сроки</dt><dd>{detail.startsOn ? humanDay(detail.startsOn) : 'Не задано'} · {detail.endsOn ? humanDay(detail.endsOn) : 'Без срока'}</dd><ProjectAlerts project={detail} deadlineOnly /></div>
-              <div><dt>Способ расчета</dt><dd>{BILLING_MODE_RU[detail.billingMode]}</dd></div>
-              {detail.billingMode !== 'fixed' && <div><dt>{detail.billingMode === 'mixed' ? 'Дополнительный час' : 'Часовая ставка'}</dt>
-                <dd>{detail.hourlyMinor === null ? 'Не задана' : formatMinor(detail.hourlyMinor,detail.currency)+'/ч'} <button className={smallButton} onClick={() => setRateForm(true)}>Сменить тариф</button></dd></div>}
+              <div>
+                <dt>Сроки</dt>
+                <dd>
+                  {detail.startsOn ? humanDay(detail.startsOn) : 'Не задано'} ·{' '}
+                  {detail.endsOn ? humanDay(detail.endsOn) : 'Без срока'}
+                </dd>
+                <ProjectAlerts project={detail} deadlineOnly />
+              </div>
+              <div>
+                <dt>Способ расчета</dt>
+                <dd>{BILLING_MODE_RU[detail.billingMode]}</dd>
+              </div>
+              {detail.billingMode !== 'fixed' && (
+                <div>
+                  <dt>
+                    {detail.billingMode === 'mixed' ? 'Дополнительный час' : 'Часовая ставка'}
+                  </dt>
+                  <dd>
+                    {detail.hourlyMinor === null
+                      ? 'Не задана'
+                      : formatMinor(detail.hourlyMinor, detail.currency) + '/ч'}{' '}
+                    <button className={smallButton} onClick={() => setRateForm(true)}>
+                      Сменить тариф
+                    </button>
+                  </dd>
+                </div>
+              )}
             </dl>
             {!!detail.tags.length && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {detail.tags.map((tag) => (
-                      <TagBadge key={tag.id} tag={tag} />
-                    ))}
-                  </div>
-                )}
-            {detail.note && <p className="mt-3 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>}
+              <div className="mt-2 flex flex-wrap gap-1">
+                {detail.tags.map((tag) => (
+                  <TagBadge key={tag.id} tag={tag} />
+                ))}
+              </div>
+            )}
+            {detail.note && (
+              <p className="mt-3 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>
+            )}
           </section>
-          <section className="period-result" aria-label="Итог выбранного периода"><h2>За выбранный период</h2>
-            <dl><div><dt>Учтено времени</dt><dd>{formatMinutes(detail.minutes)}</dd></div>
-            <div><dt>Начислено</dt><dd>{formatTotals(detail.totals)}</dd></div></dl>
+          <section className="period-result" aria-label="Итог выбранного периода">
+            <h2>За выбранный период</h2>
+            <dl>
+              <div>
+                <dt>Учтено времени</dt>
+                <dd>{formatMinutes(detail.minutes)}</dd>
+              </div>
+              <div>
+                <dt>Начислено</dt>
+                <dd>{formatTotals(detail.totals)}</dd>
+              </div>
+            </dl>
           </section>
           <Contract detail={detail} />
           <TaskTable detail={detail} onOpen={setTaskForm} />
@@ -676,18 +718,20 @@ function Contract({ detail: p }: { detail: ProjectDetail }) {
   const balance = p.earnedMinor - p.paidMinor;
   const fee = p.fixedFeeMinor ?? 0;
   const metrics = [
-    ...(p.billingMode === 'hourly' ? [] : [[p.billingMode === 'fixed' ? 'По договору' : 'Базовая цена', money(fee)]]),
+    ...(p.billingMode === 'hourly'
+      ? []
+      : [[p.billingMode === 'fixed' ? 'По договору' : 'Базовая цена', money(fee)]]),
     ['Начислено', money(p.earnedMinor)],
     ['Получено', money(p.paidMinor)],
     [balance < 0 ? 'Аванс' : 'К получению', money(Math.abs(balance))]
   ];
   const efficiency = (minutes: number) => money(Math.round((fee * 60) / minutes)) + '/ч';
   return (
-    <section
-      className="contract-summary"
-      aria-label="Расчёты за весь проект"
-    >
-      <header><h2>Расчеты с клиентом</h2><span>За весь проект</span></header>
+    <section className="contract-summary" aria-label="Расчёты за весь проект">
+      <header>
+        <h2>Расчеты с клиентом</h2>
+        <span>За весь проект</span>
+      </header>
       <dl className="contract-ledger">
         {metrics.map(([label, value]) => (
           <div key={label}>
@@ -718,7 +762,8 @@ function Contract({ detail: p }: { detail: ProjectDetail }) {
         </div>
       )}
       {p.budgetMinor !== null && p.billingMode !== 'fixed' && (
-        <div className="project-budget"><h3>Бюджет проекта</h3>
+        <div className="project-budget">
+          <h3>Бюджет проекта</h3>
           <BudgetBar spent={p.earnedMinor} budget={p.budgetMinor} currency={p.currency} />
           <p className="mt-2 text-xs text-ink-2">
             {balanceLabel(p.budgetMinor - p.earnedMinor)}
