@@ -9,7 +9,7 @@ import { archiveChecks } from './archive.smoke';
 import { projectBillingChecks } from './project-billing.smoke';
 import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
-import { clientChecks } from './clients.smoke';
+import { clientCashChecks, clientChecks } from './clients.smoke';
 import { navigationChecks } from './navigation.smoke';
 import { timerPlanChecks } from './timer-plan.smoke';
 import { checkDemoLaunch } from '../demo/smoke';
@@ -1654,7 +1654,7 @@ export async function runRendererSmokeTest(
         const settingsText = await open('Настройки');
         const pages = [
           has(moneyText, '+ расход') ? 'деньги' : '',
-          has(clientsText, 'Заработок по клиентам') ? 'клиенты' : '',
+          has(clientsText, 'Заработано') && has(clientsText, 'К получению') ? 'клиенты' : '',
           has(projectsText, 'заработано') ? 'проекты' : '',
           has(tasksText, 'Список') && has(tasksText, 'Новая задача') ? 'задачи' : '',
           has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : '',
@@ -1825,6 +1825,7 @@ export async function runRendererSmokeTest(
       report.projectBilling = projectBillingChecks();
       report.archive = archiveChecks();
       report.boards = await boardChecks(window);
+      report.clientCash = await clientCashChecks(window);
     }
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась

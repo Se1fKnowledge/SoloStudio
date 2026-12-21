@@ -550,6 +550,10 @@ export interface ClientCard extends ClientRow {
   lastActivityAt: number | null;
   lastTaskAt: number | null;
   hourly: ReportTotal[];
+  received: ReportTotal[];
+  awaiting: ReportTotal[];
+  /** Календарная дата среза по текущим записям, не снимок выданных счетов. */
+  awaitingAsOf: string;
   tags: TagRow[];
 }
 

@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { app, type BrowserWindow } from 'electron';
 import { AVATAR_LIMIT, contactUrl, externalUrl } from '../../src/shared/client-profile';
 import { buildBackup, readBackup, writeBackup } from '../services/backup';
+import { rawConnection } from './index';
+import { listClientCards } from '../services/overview';
+import { addDays, dayKey, startOfDay } from '../../src/shared/dates';
 import { createClient, listClients } from '../services/catalog';
 
 /** Только workflow в новой временной базе. Адреса проверяем без внешних переходов. */
@@ -67,16 +70,12 @@ export async function clientChecks(window: BrowserWindow) {
 
     await click('Клиенты', document.querySelector('.sidebar'));
     await click('всё время');
-    const money = find('Заработок по клиентам');
-    const time = find('Время по клиентам');
-    const legend = (chart, name) => [...chart.querySelectorAll('li')].find(item => item.textContent.includes(name));
+    const comparison = find('Сравнение клиентов');
     for (const name of ['Студия «Север»', 'Проба']) {
-      const a = await wait(() => legend(money, name), 'доля заработка');
-      const b = await wait(() => legend(time, name), 'доля времени');
-      if (!a.innerText.includes('%') || !b.innerText.includes('%') ||
-          !a.firstElementChild.style.backgroundColor ||
-          a.firstElementChild.style.backgroundColor !== b.firstElementChild.style.backgroundColor ||
-          !time.querySelector('svg circle')) throw new Error('Нет сопоставимых долей по клиенту');
+      const row = await wait(() => [...comparison.querySelectorAll('.client-ledger-row')]
+        .find(button => button.textContent.includes(name)), 'строка клиента');
+      if (!row.innerText.includes('Проектов:') || !row.querySelector('.client-ledger-cell'))
+        throw new Error('Нет совместного сравнения денег и времени по клиенту');
     }
     await card('Бюро «Маяк»');
     if (!find('Контакты').textContent.includes('Ирина, tg: @mayak, звонить после 12') ||
@@ -186,7 +185,7 @@ export async function clientChecks(window: BrowserWindow) {
       find('Контакты')?.children.length === 5 && find('Ссылки')?.innerText.includes('Бриф') &&
       !find('Ссылки').innerText.includes('Договор') && main.querySelector('img')?.naturalWidth === 512,
       'повторное открытие, удаление строк, отдельная заметка и фото');
-    return { originalBytes: original.size, avatarLength: preview.length, contacts: true, links: true, note: true, shares: true };
+    return { originalBytes: original.size, avatarLength: preview.length, contacts: true, links: true, note: true, comparison: true };
   })()`);
   const clients = listClients();
   assert.deepEqual(
@@ -207,4 +206,94 @@ export async function clientChecks(window: BrowserWindow) {
   after.clients = after.clients?.filter((row) => row.id !== saved.id) ?? [];
   assert.deepEqual(after, before);
   return result;
+}
+
+/** Вызов после остальных экранов. Реальная база не используется: --smoke-renderer со своим профилем. */
+export async function clientCashChecks(window: BrowserWindow) {
+  const db = rawConnection();
+  const today = dayKey(Date.now());
+  const old = addDays(today, -20);
+  const later = addDays(today, -10);
+  const future = addDays(today, 4);
+  const putClient = db.prepare('INSERT INTO clients (id,name,created_at) VALUES (?,?,1)');
+  const putProject = db.prepare(
+    'INSERT INTO projects (id,client_id,name,currency,created_at,archived_at) VALUES (?,?,?,?,1,?)'
+  );
+  const putSession = db.prepare(
+    'INSERT INTO work_sessions (id,project_id,started_at,ended_at,minutes,amount_minor,currency,created_at) VALUES (?,?,?,?,60,?,? ,1)'
+  );
+  const putPayment = db.prepare(
+    'INSERT INTO payments (id,project_id,paid_on,amount_minor,currency,created_at) VALUES (?,?,?,?,?,1)'
+  );
+  const putExpense = db.prepare(
+    "INSERT INTO expenses (id,project_id,title,spent_on,amount_minor,currency,created_at) VALUES (?,?,'Тестовый расход',?,?,?,1)"
+  );
+  putClient.run('cash-client', 'Тест денежных движений');
+  putClient.run('cash-unrelated', 'Другой клиент с платежом');
+  putProject.run('cash-rub', 'cash-client', 'Проект в рублях', 'RUB', null);
+  putProject.run('cash-usd', 'cash-client', 'Проект в долларах', 'USD', null);
+  putProject.run('cash-archive', 'cash-client', 'Архивный проект', 'RUB', 1);
+  putProject.run('cash-other', 'cash-unrelated', 'Другие деньги', 'RUB', null);
+  putSession.run(
+    'cash-session',
+    'cash-rub',
+    startOfDay(old),
+    startOfDay(old) + 3600000,
+    1200000,
+    'RUB'
+  );
+  putSession.run(
+    'cash-session-usd',
+    'cash-usd',
+    startOfDay(old),
+    startOfDay(old) + 3600000,
+    100000,
+    'USD'
+  );
+  putPayment.run('cash-before', 'cash-rub', old, 100000, 'RUB');
+  putPayment.run('cash-pay', 'cash-rub', later, 650000, 'RUB');
+  putPayment.run('cash-pay-archive', 'cash-archive', later, 30000, 'RUB');
+  putPayment.run('cash-future', 'cash-rub', future, 500000, 'RUB');
+  putPayment.run('cash-pay-usd', 'cash-usd', later, 120000, 'USD');
+  putPayment.run('cash-pay-other', 'cash-other', later, 9000000, 'RUB');
+  putExpense.run('cash-exp', 'cash-rub', later, 200000, 'RUB');
+  const history = listClientCards({ from: old, to: old }).find((c) => c.id === 'cash-client')!;
+  assert.equal(history.awaitingAsOf, old);
+  assert.deepEqual(
+    history.awaiting.find((r) => r.currency === 'RUB'),
+    { currency: 'RUB', amountMinor: 1100000 }
+  );
+  const latest = listClientCards('all').find((c) => c.id === 'cash-client')!;
+  assert.equal(latest.awaitingAsOf, today);
+  assert.deepEqual(latest.awaiting, [{ currency: 'RUB', amountMinor: 450000 }]);
+  assert.equal(latest.received.find((r) => r.currency === 'RUB')?.amountMinor, 750000);
+  return await window.webContents.executeJavaScript(`(async()=>{
+    const main=document.querySelector('main');
+    const wait=async(f,label)=>{for(let i=0;i<100;i++){const v=f();if(v)return v;await new Promise(r=>setTimeout(r,45));}throw Error(label+' '+main.innerText.slice(-275));};
+    const pick=(root,label)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+    (await wait(()=>pick(document.querySelector('.sidebar'),'Клиенты'),'клиенты')).click();
+    (await wait(()=>pick(main,'всё время'),'всё время')).click();
+    const ledger=()=>main.querySelector('[aria-label="Сравнение клиентов"]');
+    const row=()=>[...(ledger()?.querySelectorAll('.client-ledger-row')??[])].find(r=>r.innerText.includes('Тест денежных движений'));
+    await wait(()=>row()?.innerText.includes('12 000'),'начисления в списке');
+    const length=row().querySelector('[data-time="true"] span').style.width;
+    pick(ledger(),'Получено').click();
+    await wait(()=>row()?.innerText.includes('7 500')&&row().innerText.includes('1 200')&&row().innerText.includes('4 500'),'поступления, остаток и разделение валют');
+    pick(ledger(),'USD').click();
+    await wait(()=>pick(ledger(),'USD')?.getAttribute('aria-pressed')==='true','валюта списка');
+    if(row().querySelector('[data-time="true"] span').style.width!==length||
+      ![...ledger().querySelectorAll('.client-ledger-row')].some(r=>r.innerText.includes('Другой клиент с платежом')))
+      throw Error('смена валюты изменила отработанное время или скрыла клиента');
+    row().click();
+    const chart=()=>main.querySelector('[aria-label="Денежный результат по клиенту"]');
+    await wait(()=>chart()?.innerText.includes('7 800')&&chart().innerText.includes('5 800'),'реальные деньги клиента и архив');
+    if(chart().innerText.includes('90 000')||!chart().innerText.includes('2 000'))throw Error('неверная область расходов или платежей');
+    pick(chart(),'USD').click();
+    await wait(()=>chart()?.innerText.includes('1 200')&&!chart().innerText.includes('7 800'),'валюта графика');
+    const point=await wait(()=>chart().querySelector('svg g[tabindex="0"]'),'график с клавиатуры');
+    point.focus();
+    await wait(()=>chart().querySelector('.client-cash-readout')?.innerText.includes('Накоплен') || chart().querySelector('.client-cash-readout')?.innerText.includes('накопленная'),'подсказка с клавиатуры');
+    if(!main.innerText.includes('Проекты клиента'))throw Error('прежняя структура карточки не сохранилась');
+    return { mode:true,multiCurrency:true,asOf:true,archive:true,clientScope:true,keyboard:true };
+  })()`);
 }

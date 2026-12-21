@@ -4,6 +4,7 @@ import { clientEarnings } from '../../src/shared/client-profile';
 import { tagsByOwner, tagsByTask } from './tags';
 import { fixedEarnings, taskTimeCharges } from './fixed-earnings';
 import { sumByCurrency } from '../../src/shared/money';
+import { awaitingByCurrency } from '../../src/shared/client-finance';
 import { dayKey, startOfDay, endOfDay, isCalendarDay } from '../../src/shared/dates';
 import { and, asc, eq, exists, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
@@ -104,7 +105,11 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
 /** Список клиентов с тем, что по ним заработано и сколько на них ушло времени. */
 export function listClientCards(period: Period): ClientCard[] {
   const db = openDatabase();
-  const { from, to } = periodBounds(period);
+  const now = Date.now();
+  const { from, to } = periodBounds(period, now);
+  const cutoff = Math.min(to, now);
+  const awaitingAsOf = dayKey(cutoff);
+  const firstDay = dayKey(from);
 
   const clientRows = db
     .select()
@@ -115,6 +120,31 @@ export function listClientCards(period: Period): ClientCard[] {
 
   const projectRows = db.select().from(projects).where(isNull(projects.archivedAt)).all();
   const totals = totalsByProject(from, to);
+  const throughCutoff = period === 'all' ? totals : totalsByProject(0, cutoff);
+  const receivedByProject = new Map<string, ReportTotal[]>();
+  const paidThroughCutoff = new Map<string, ReportTotal[]>();
+  const paymentsThroughCutoff = db
+    .select({
+      projectId: payments.projectId,
+      currency: payments.currency,
+      all: sql<number>`sum(${payments.amountMinor})`,
+      inPeriod: sql<number>`sum(case when ${payments.paidOn} >= ${firstDay} then ${payments.amountMinor} else 0 end)`
+    })
+    .from(payments)
+    .innerJoin(projects, eq(projects.id, payments.projectId))
+    .where(and(isNull(projects.archivedAt), lte(payments.paidOn, awaitingAsOf)))
+    .groupBy(payments.projectId, payments.currency)
+    .all();
+  for (const row of paymentsThroughCutoff) {
+    const upTo = paidThroughCutoff.get(row.projectId) ?? [];
+    upTo.push({ currency: row.currency, amountMinor: Number(row.all) });
+    paidThroughCutoff.set(row.projectId, upTo);
+    if (row.inPeriod) {
+      const inPeriod = receivedByProject.get(row.projectId) ?? [];
+      inPeriod.push({ currency: row.currency, amountMinor: Number(row.inPeriod) });
+      receivedByProject.set(row.projectId, inPeriod);
+    }
+  }
   const tagMap = tagsByOwner(
     'client',
     clientRows.map((row) => row.id)
@@ -170,6 +200,16 @@ export function listClientCards(period: Period): ClientCard[] {
       activeProjectsCount: own.filter((project) => project.completedAt === null).length,
       minutes: sums.minutes,
       totals: earnings,
+      received: sumByCurrency(own.flatMap((project) => receivedByProject.get(project.id) ?? [])),
+      awaiting: sumByCurrency(
+        own.flatMap((project) =>
+          awaitingByCurrency(
+            throughCutoff.get(project.id)?.totals ?? [],
+            paidThroughCutoff.get(project.id) ?? []
+          )
+        )
+      ),
+      awaitingAsOf,
       lastActivityAt: sums.lastActivityAt,
       tags: tagMap.get(client.id) ?? []
     };

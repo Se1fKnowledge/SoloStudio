@@ -167,7 +167,7 @@ export async function navigationChecks(window: BrowserWindow) {
     await wait(()=>main.innerText.toLowerCase().includes('последняя задача'),'последняя задача');
     await enter('Сортировка клиентов','rate');
     await wait(()=>main.innerText.includes('неоплачиваемые часы'),'заработок за час');
-    await enter('Валюта сравнения','USD');
+    await click('USD',await wait(()=>find('Валюта сравнения'),'выбор валюты'));
     await wait(()=>main.querySelector('.catalog-entry')?.innerText.includes('Мастерская'),'сравнение в одной валюте');
     await click('Сбросить');
     await click('Новый клиент');
@@ -216,9 +216,11 @@ export async function navigationChecks(window: BrowserWindow) {
     await click('01.03.2024',modal());
     await click('Применить',modal());
     await wait(()=>dates()==='28.02 – 01.03.2024','високосный февраль');
-    await wait(()=>find('Время по клиентам')?.innerText.includes('Мастерская'),'данные в выбранных датах');
+    const workshop=()=>[...main.querySelectorAll('.client-ledger-row')]
+      .find(row=>row.innerText.includes('Мастерская'));
+    await wait(()=>workshop()?.querySelector('[data-time="true"]'),'работа клиента в выбранных датах');
     await click('Следующий период');
-    await wait(()=>!find('Время по клиентам')?.innerText.includes('Мастерская'),'данные за границей диапазона');
+    await wait(()=>workshop()&&!workshop().querySelector('[data-time="true"]'),'нет работы клиента за границей диапазона');
     await wait(()=>dates()==='02.03 – 04.03.2024','шаг в три дня');
     await open('Проекты');
     await wait(()=>find('Период')?.value!=='custom' && find('Состояние проекта'),'независимый период проектов');

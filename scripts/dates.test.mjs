@@ -1,6 +1,7 @@
 // Запуск из корня проекта (Node.js 22.6+): node --experimental-strip-types scripts/dates.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { awaitingByCurrency, clientCashBuckets } from '../src/shared/client-finance.ts';
 import { rangeFor, shiftRange } from '../src/shared/periods.ts';
 import {
   endOfDay,
@@ -106,4 +107,71 @@ test('Свой период сдвигается на число дат с уч�
     from: '2025-12-31',
     to: '2025-12-31'
   });
+});
+
+test('Остаток рассчитывается для каждой валюты проекта, переплата в другой валюте его не скрывает', () => {
+  assert.deepEqual(
+    awaitingByCurrency(
+      [
+        { currency: 'RUB', amountMinor: 12000 },
+        { currency: 'USD', amountMinor: 700 }
+      ],
+      [
+        { currency: 'RUB', amountMinor: 5000 },
+        { currency: 'RUB', amountMinor: 2000 },
+        { currency: 'USD', amountMinor: 900 }
+      ]
+    ),
+    [{ currency: 'RUB', amountMinor: 5000 }]
+  );
+});
+
+test('Денежный график включает только выбранную валюту и даты, пустые дни и начальный ноль', () => {
+  const rows = [
+    { day: '2026-12-01', currency: 'RUB', kind: 'payment', amountMinor: 900000 },
+    { day: '2026-12-02', currency: 'RUB', kind: 'expense', amountMinor: 1000 },
+    { day: '2026-12-03', currency: 'USD', kind: 'payment', amountMinor: 99900 },
+    { day: '2026-12-04', currency: 'RUB', kind: 'payment', amountMinor: 8000 },
+    { day: '2026-12-05', currency: 'RUB', kind: 'expense', amountMinor: 2000 },
+    { day: '2026-12-06', currency: 'RUB', kind: 'payment', amountMinor: 100000 }
+  ];
+  const { step, buckets } = clientCashBuckets(rows, 'RUB', {
+    from: '2026-12-02',
+    to: '2026-12-05'
+  });
+  assert.equal(step, 'day');
+  assert.deepEqual(
+    buckets.map((b) => [b.receivedMinor, b.spentMinor, b.cumulativeMinor]),
+    [
+      [0, 1000, -1000],
+      [0, 0, -1000],
+      [8000, 0, 7000],
+      [0, 2000, 5000]
+    ]
+  );
+  assert.deepEqual(
+    clientCashBuckets(rows, 'EUR', { from: '2026-12-02', to: '2026-12-05' }).buckets,
+    []
+  );
+  const all = clientCashBuckets(rows, 'USD', { from: '0001-01-01', to: '2026-12-05' }, true);
+  assert.equal(all.buckets[0].from, '2026-12-03');
+  assert.equal(all.buckets.at(-1).cumulativeMinor, 99900);
+});
+
+test('Границы недель и месяцев обрезаются до выбранного периода без сдвига платежей', () => {
+  const rows = [
+    { day: '2026-11-25', currency: 'EUR', kind: 'payment', amountMinor: 100 },
+    { day: '2026-12-01', currency: 'EUR', kind: 'expense', amountMinor: 200 }
+  ];
+  const week = clientCashBuckets(rows, 'EUR', { from: '2026-11-25', to: '2026-12-16' });
+  assert.equal(week.step, 'week');
+  assert.equal(week.buckets[0].from, '2026-11-25');
+  assert.equal(week.buckets[0].to, '2026-11-29');
+  assert.equal(week.buckets[1].from, '2026-11-30');
+  assert.equal(week.buckets.at(-1).to, '2026-12-16');
+  const months = clientCashBuckets(rows, 'EUR', { from: '2026-10-05', to: '2027-03-15' });
+  assert.equal(months.step, 'month');
+  assert.equal(months.buckets[0].from, '2026-10-05');
+  assert.equal(months.buckets.at(-1).to, '2027-03-15');
+  assert.equal(months.buckets.at(-1).cumulativeMinor, -100);
 });

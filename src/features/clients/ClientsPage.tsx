@@ -9,11 +9,11 @@ import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { humanDay, dayKey } from '@shared/dates';
 import { Avatar } from '@shared/ui/Avatar';
-import { clientEarnings, contactRows } from '@shared/client-profile';
+import { contactRows } from '@shared/client-profile';
 import { ContactChips, ProfileDetails } from './ProfileDetails';
 import { SearchField } from '@shared/ui/Filters';
 import { createScreenState } from '../../store/screenState';
-import { Donut, sliceColour } from '@shared/ui/Charts';
+import { ClientCashChart } from './ClientCashChart';
 import { plainButton, primaryButton } from '@shared/ui/Field';
 import { type ActivityRow, type ClientCard, type ClientDetail } from '@shared/ipc-api';
 import { ProjectCardView } from '../projects/ProjectsPage';
@@ -21,7 +21,18 @@ import { ClientForm, ProjectForm } from '../catalog/forms';
 import { assignedTags, TagBadge, TagDots } from '../tags/TagPicker';
 import { FinancePage } from '../finance/FinancePage';
 
-const defaults = { query: '', status: '', tagId: '', order: 'name', currency: '' };
+const defaults = {
+  query: '',
+  status: '',
+  tagId: '',
+  order: 'name',
+  currency: '',
+  mode: 'earned' as 'earned' | 'received'
+};
+const amountIn = (rows: ClientCard['totals'], currency: string | undefined) =>
+  rows.find((r) => r.currency === currency)?.amountMinor;
+const amountsFor = (card: ClientCard, mode: typeof defaults.mode) =>
+  mode === 'received' ? card.received : card.totals;
 const useClientFilters = createScreenState(defaults);
 
 function filterClients(
@@ -54,6 +65,14 @@ function filterClients(
           return (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
         case 'rate':
           return (b.rate ?? -1) - (a.rate ?? -1);
+        case 'minutes':
+          return b.minutes - a.minutes || a.name.localeCompare(b.name, 'ru');
+        case 'amount':
+          return (
+            (amountIn(amountsFor(b, filter.mode), currency) ?? -1) -
+              (amountIn(amountsFor(a, filter.mode), currency) ?? -1) ||
+            a.name.localeCompare(b.name, 'ru')
+          );
         default:
           return a.name.localeCompare(b.name, 'ru');
       }
@@ -92,11 +111,19 @@ export function ClientsPage(): ReactElement {
   const codes = useMemo(
     () =>
       Array.from(
-        new Set(cards.flatMap((card) => card.hourly.map((rate) => rate.currency)))
+        new Set(
+          cards.flatMap((card) =>
+            [...card.totals, ...card.received, ...card.hourly].map((row) => row.currency)
+          )
+        )
       ).toSorted(),
     [cards]
   );
-  const currency = codes.includes(filter.currency) ? filter.currency : codes[0];
+  const currency = codes.includes(filter.currency)
+    ? filter.currency
+    : codes.includes('RUB')
+      ? 'RUB'
+      : codes[0];
   const tagId = tags.some((tag) => tag.id === filter.tagId) ? filter.tagId : '';
   const visible = useMemo(
     () => filterClients(cards, filter, tagId, currency),
@@ -134,11 +161,15 @@ export function ClientsPage(): ReactElement {
     );
   }
 
-  const totalAmount = formatTotals(visible.flatMap((card) => card.totals));
+  const totalAmount = formatTotals(visible.flatMap((card) => amountsFor(card, filter.mode)));
   const totalMinutes = visible.reduce((sum, card) => sum + card.minutes, 0);
-  const slices = clientEarnings(visible);
-  const currencies = [...new Set(slices.map((s) => s.currency))];
-  const colours = new Map(cards.map((card, i) => [card.id, sliceColour(i, true)]));
+  const moneyLabel = filter.mode === 'received' ? 'Получено' : 'Заработано';
+  const moneyMax = visible.reduce(
+    (max, card) => Math.max(max, amountIn(amountsFor(card, filter.mode), currency) ?? 0),
+    0
+  );
+  const timeMax = visible.reduce((max, card) => Math.max(max, card.minutes), 0);
+  const balanceDay = cards[0]?.awaitingAsOf;
   const byTask = filter.order === 'task';
   const byRate = filter.order === 'rate';
 
@@ -195,27 +226,16 @@ export function ClientsPage(): ReactElement {
           <option value="task">Сначала новые задачи</option>
           <option value="work">Сначала недавняя работа</option>
           <option value="rate">Выше заработок за час</option>
+          <option value="minutes">Больше рабочего времени</option>
+          <option value="amount">Больше: {moneyLabel.toLowerCase()}</option>
         </select>
-        {byRate && codes.length > 1 && (
-          <select
-            aria-label="Валюта сравнения"
-            data-active="true"
-            value={currency}
-            onChange={(e) => select({ ...filter, currency: e.target.value })}
-          >
-            {codes.map((code) => (
-              <option key={code}>{code}</option>
-            ))}
-          </select>
-        )}
         {(filter.query || filter.status || tagId || filter.order !== 'name') && (
           <button className="text-accent" onClick={() => select(defaults)}>
             Сбросить
           </button>
         )}
         <span className="ml-auto" aria-live="polite">
-          Показано {visible.length} из {cards.length} · {formatMinutes(totalMinutes)} ·{' '}
-          {totalAmount}
+          Показано {visible.length} из {cards.length}
         </span>
       </div>
       {byRate && (
@@ -224,76 +244,69 @@ export function ClientsPage(): ReactElement {
           часы. Прочерк означает, что время не записано.
         </p>
       )}
-      <div className="client-comparison grid gap-4">
-        <section
-          aria-label="Заработок по клиентам"
-          className="min-w-0 space-y-3 rounded-app border border-line bg-surface p-4"
-        >
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-            Заработок по клиентам
-          </h2>
-          {currencies.length === 0 && (
-            <p className="my-6 text-sm text-ink-3">За этот период нет заработка.</p>
-          )}
-          {currencies.map((code) => {
-            const rows = slices.filter((s) => s.currency === code);
-            return (
-              <Donut
-                key={code}
-                showShares
-                size={168}
-                slices={rows.map((row) => ({
-                  id: row.id,
-                  label: row.label,
-                  colour: colours.get(row.id),
-                  value: row.amountMinor,
-                  hint: formatMinor(row.amountMinor, code)
-                }))}
-                total={formatTotals(rows)}
-                caption={PERIOD_PRESET_RU[control.preset]}
-              />
-            );
-          })}
-        </section>
-
-        <section
-          aria-label="Время по клиентам"
-          className="min-w-0 rounded-app border border-line bg-surface p-4"
-        >
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-            Время по клиентам
-          </h2>
-          {totalMinutes === 0 ? (
-            <p className="my-6 text-sm text-ink-3">За этот период нет записей времени.</p>
-          ) : (
-            <Donut
-              showShares
-              size={168}
-              total={formatMinutes(totalMinutes)}
-              caption={PERIOD_PRESET_RU[control.preset]}
-              slices={visible
-                .filter((card) => card.minutes > 0)
-                .sort((a, b) => b.minutes - a.minutes)
-                .map((card) => ({
-                  id: card.id,
-                  label: card.name,
-                  colour: colours.get(card.id),
-                  value: card.minutes,
-                  hint: formatMinutes(card.minutes)
-                }))}
-            />
-          )}
-        </section>
-      </div>
-
-      <section className="rounded-app border border-line bg-surface">
-        <header className="catalog-head grid grid-cols-[2.5fr_1fr_1fr_1fr_1fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
-          <span>клиент</span>
-          <span className="text-right">проектов</span>
-          <span className="text-right">времени</span>
-          <span className="text-right">заработано</span>
-          <span className="text-right">
-            {byRate ? 'за час' : byTask ? 'последняя задача' : 'последняя работа'}
+      <section
+        className="client-ledger rounded-app border border-line bg-surface"
+        aria-label="Сравнение клиентов"
+      >
+        <div className="client-ledger-tools">
+          <span className="text-sm text-ink-2">
+            {moneyLabel}: <strong className="text-ink">{totalAmount}</strong>
+            <span className="mx-2 text-ink-3">·</span>
+            Время: <strong className="text-ink">{formatMinutes(totalMinutes)}</strong>
+          </span>
+          <div className="client-scale-switches">
+            <div role="group" aria-label="Показатель денег" className="view-switch">
+              <button
+                type="button"
+                aria-pressed={filter.mode === 'earned'}
+                onClick={() => select({ ...filter, mode: 'earned' })}
+              >
+                Заработано
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter.mode === 'received'}
+                onClick={() => select({ ...filter, mode: 'received' })}
+              >
+                Получено
+              </button>
+            </div>
+            {codes.length > 0 && (
+              <div role="group" aria-label="Валюта сравнения" className="view-switch">
+                {codes.map((code) => (
+                  <button
+                    type="button"
+                    key={code}
+                    aria-pressed={currency === code}
+                    onClick={() => select({ ...filter, currency: code })}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <header className="client-ledger-grid client-ledger-head">
+          <span>
+            Клиент <small>Связь и проекты</small>
+          </span>
+          <span>
+            {moneyLabel} <small>{currency ? 'Шкала: ' + currency : 'За период'}</small>
+          </span>
+          <span>
+            Отработано <small>Все часы за период</small>
+          </span>
+          <span title="По текущим записям: начисления минус поступления по каждому неархивному проекту. Это не остаток по счетам.">
+            К получению{' '}
+            <small>
+              {balanceDay
+                ? 'На ' + humanDay(balanceDay) + ' ' + balanceDay.slice(0, 4)
+                : 'По текущим записям'}
+            </small>
+          </span>
+          <span>
+            {byRate ? 'Заработано за час' : byTask ? 'Последняя задача' : 'Последняя работа'}
           </span>
         </header>
 
@@ -312,7 +325,7 @@ export function ClientsPage(): ReactElement {
           <div className="catalog-entry" key={card.id}>
             <button
               onClick={() => setOpenId(card.id)}
-              className="grid w-full grid-cols-[2.5fr_1fr_1fr_1fr_1fr] items-center gap-3 px-4 py-2.5 text-left"
+              className="client-ledger-grid client-ledger-row w-full text-left"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Avatar name={card.name} avatar={card.avatar} />
@@ -322,19 +335,36 @@ export function ClientsPage(): ReactElement {
                     <TagDots tags={card.tags} />
                   </span>
                   {card.preview !== '' && (
-                    <span className="block truncate text-[11px] text-ink-3">{card.preview}</span>
+                    <span className="block truncate text-[11px] text-ink-3" title={card.preview}>
+                      {card.preview}
+                    </span>
                   )}
+                  <span className="block text-[11px] text-ink-3">
+                    Проектов: {card.projectsCount} · в работе: {card.activeProjectsCount}
+                  </span>
                 </span>
               </span>
-              <span className="text-right text-sm">
-                {card.projectsCount}
-                {card.activeProjectsCount !== card.projectsCount && (
-                  <span className="text-ink-3"> · {card.activeProjectsCount} в работе</span>
-                )}
+              <span className="client-ledger-cell">
+                <span className="client-cell-label">{moneyLabel}</span>
+                {formatTotals(amountsFor(card, filter.mode))}
+                <ComparisonBar
+                  value={amountIn(amountsFor(card, filter.mode), currency)}
+                  max={moneyMax}
+                />
               </span>
-              <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
-              <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
-              <span className="text-right text-xs text-ink-3">
+              <span className="client-ledger-cell">
+                <span className="client-cell-label">Отработано</span>
+                {formatMinutes(card.minutes)}
+                <ComparisonBar value={card.minutes} max={timeMax} time />
+              </span>
+              <span className="client-ledger-cell" data-awaiting={card.awaiting.length > 0}>
+                <span className="client-cell-label">К получению</span>
+                {formatTotals(card.awaiting)}
+              </span>
+              <span className="text-xs text-ink-3">
+                <span className="client-cell-label">
+                  {byRate ? 'Заработано за час' : byTask ? 'Последняя задача' : 'Последняя работа'}
+                </span>
                 {byRate
                   ? card.rate === undefined || !currency
                     ? '—'
@@ -358,6 +388,13 @@ export function ClientsPage(): ReactElement {
         <AddRow label="Новый клиент" onClick={() => setForm(null)} />
       </section>
 
+      {cards.length > 0 && (
+        <p className="text-xs text-ink-3">
+          Денежные полосы сравнивают только {currency ?? 'выбранную валюту'}, другие суммы показаны
+          отдельно. «К получению» — разница начислений и поступлений по текущим записям неархивных
+          проектов на указанную дату.
+        </p>
+      )}
       <ActivityTable rows={activity} />
 
       {form !== undefined && (
@@ -381,6 +418,23 @@ export function ClientsPage(): ReactElement {
         />
       )}
     </div>
+  );
+}
+
+function ComparisonBar({
+  value,
+  max,
+  time = false
+}: {
+  value?: number;
+  max: number;
+  time?: boolean;
+}) {
+  if (!value || value < 0 || max <= 0) return null;
+  return (
+    <span className="client-comparison-meter" data-time={time} aria-hidden="true">
+      <span style={{ width: Math.min(100, (100 * value) / max) + '%' }} />
+    </span>
   );
 }
 
@@ -498,6 +552,8 @@ function ClientCardView({
               </div>
             </div>
           </section>
+
+          <ClientCashChart clientId={id} control={control} />
 
           <ProfileDetails
             client={detail}
