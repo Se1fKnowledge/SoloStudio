@@ -52,9 +52,15 @@ export function advanceTimer(idleSeconds?: number): TimerEvent | null {
   }
 }
 
-export function tick(): void {
-  const event = advanceTimer();
+export function tick(idleSeconds?: number): void {
+  const event = advanceTimer(idleSeconds);
   if (event) broadcast(event);
+}
+
+/** Ручная пауза — явное действие. Сроки фаз соблюдаем, системный простой здесь не применяем. */
+export function pauseFromUser(): void {
+  tick(0);
+  if (timer.getActiveSession()) timer.pauseTimer('manual');
 }
 
 export function startScheduler(): void {

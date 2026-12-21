@@ -44,7 +44,7 @@ import { archivedItems, deleteItem, previewDelete } from './services/archive';
 import * as catalog from './services/catalog';
 import * as sessions from './services/sessions';
 import * as timer from './services/timer';
-import { startScheduler, stopScheduler, tick } from './services/scheduler';
+import { pauseFromUser, startScheduler, stopScheduler } from './services/scheduler';
 import { setTimeZone } from '../src/shared/dates';
 import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
@@ -398,8 +398,7 @@ function registerIpcHandlers(): void {
     return timerState();
   });
   ipcMain.handle(IPC.timerPause, () => {
-    tick();
-    if (timer.getActiveSession()) timer.pauseTimer('manual');
+    pauseFromUser();
     return timerState();
   });
   ipcMain.handle(IPC.timerResume, () => {

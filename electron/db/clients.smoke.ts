@@ -228,8 +228,8 @@ export async function clientCashChecks(window: BrowserWindow) {
   const putExpense = db.prepare(
     "INSERT INTO expenses (id,project_id,title,spent_on,amount_minor,currency,created_at) VALUES (?,?,'Тестовый расход',?,?,?,1)"
   );
-  putClient.run('cash-client', 'Тест денежных движений');
-  putClient.run('cash-unrelated', 'Другой клиент с платежом');
+  putClient.run('cash-client', 'Кассовая сводка · основной');
+  putClient.run('cash-unrelated', 'Кассовая сводка · другой');
   putProject.run('cash-rub', 'cash-client', 'Проект в рублях', 'RUB', null);
   putProject.run('cash-usd', 'cash-client', 'Проект в долларах', 'USD', null);
   putProject.run('cash-archive', 'cash-client', 'Архивный проект', 'RUB', 1);
@@ -274,22 +274,45 @@ export async function clientCashChecks(window: BrowserWindow) {
     (await wait(()=>pick(document.querySelector('.sidebar'),'Клиенты'),'клиенты')).click();
     (await wait(()=>pick(main,'всё время'),'всё время')).click();
     const ledger=()=>main.querySelector('[aria-label="Сравнение клиентов"]');
-    const row=()=>[...(ledger()?.querySelectorAll('.client-ledger-row')??[])].find(r=>r.innerText.includes('Тест денежных движений'));
-    await wait(()=>row()?.innerText.includes('12 000'),'начисления в списке');
-    const length=row().querySelector('[data-time="true"] span').style.width;
+    const input=await wait(()=>main.querySelector('input[aria-label="Имя или контакт"]'),'поиск клиентов');
+    const reset=pick(main,'Сбросить');
+    if(reset)reset.click();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Кассовая сводка');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    const row=(id='cash-client')=>ledger()?.querySelector('[data-client-id="'+id+'"]');
+    const fixtures=()=>['cash-client','cash-unrelated'].every(id=>row(id)) &&
+      ledger().querySelectorAll('[data-client-id]').length===2;
+    const visibleState=()=>[...ledger().querySelectorAll('[data-client-id]')].map(r=>{
+      const time=r.querySelector('[data-worked-minutes]');
+      return [r.dataset.clientId,time?.dataset.workedMinutes,time?.querySelector('[data-time="true"] span')?.style.width??''];
+    }).sort((a,b)=>a[0].localeCompare(b[0]));
+    const matchingAmount=(el,text)=>el?.textContent.replace(/\\u00a0|\\u202f/g,' ').includes(text);
+    await wait(()=>fixtures()&&matchingAmount(row(),'12 000'),'оба клиента и начисления в исходном списке');
+    const original=visibleState();
+    if(!original.some(([id,minutes,bar])=>id==='cash-client'&&minutes==='120'&&bar==='100%'))
+      throw Error('Фикстура времени: '+JSON.stringify(original));
     pick(ledger(),'Получено').click();
-    await wait(()=>row()?.innerText.includes('7 500')&&row().innerText.includes('1 200')&&row().innerText.includes('4 500'),'поступления, остаток и разделение валют');
+    await wait(()=>matchingAmount(row(),'7 500')&&matchingAmount(row(),'1 200')&&matchingAmount(row(),'4 500'),
+      'поступления, остаток и разделение валют');
+    if(JSON.stringify(visibleState())!==JSON.stringify(original))
+      throw Error('Переход к поступлениям изменил часы или набор клиентов');
+    const rub=pick(ledger(),'RUB');
+    if(rub.getAttribute('aria-pressed')!=='true')rub.click();
+    await wait(()=>rub.getAttribute('aria-pressed')==='true'&&row('cash-unrelated').querySelector('[data-time="false"]'),
+      'у второго клиента есть полоса RUB');
     pick(ledger(),'USD').click();
     await wait(()=>pick(ledger(),'USD')?.getAttribute('aria-pressed')==='true','валюта списка');
-    if(row().querySelector('[data-time="true"] span').style.width!==length||
-      ![...ledger().querySelectorAll('.client-ledger-row')].some(r=>r.innerText.includes('Другой клиент с платежом')))
-      throw Error('смена валюты изменила отработанное время или скрыла клиента');
+    const switched=visibleState();
+    if(JSON.stringify(switched)!==JSON.stringify(original))
+      throw Error('Смена валюты изменила часы или набор клиентов: '+JSON.stringify({original,switched}));
+    if(row('cash-unrelated').querySelector('[data-time="false"]') || !matchingAmount(row('cash-unrelated'),'90 000'))
+      throw Error('При USD полоса RUB должна исчезнуть, но собственная сумма клиента должна остаться');
     row().click();
     const chart=()=>main.querySelector('[aria-label="Денежный результат по клиенту"]');
-    await wait(()=>chart()?.innerText.includes('7 800')&&chart().innerText.includes('5 800'),'реальные деньги клиента и архив');
-    if(chart().innerText.includes('90 000')||!chart().innerText.includes('2 000'))throw Error('неверная область расходов или платежей');
+    await wait(()=>matchingAmount(chart(),'7 800')&&matchingAmount(chart(),'5 800'),'реальные деньги клиента и архив');
+    if(matchingAmount(chart(),'90 000')||!matchingAmount(chart(),'2 000'))throw Error('неверная область расходов или платежей');
     pick(chart(),'USD').click();
-    await wait(()=>chart()?.innerText.includes('1 200')&&!chart().innerText.includes('7 800'),'валюта графика');
+    await wait(()=>matchingAmount(chart(),'1 200')&&!matchingAmount(chart(),'7 800'),'валюта графика');
     const point=await wait(()=>chart().querySelector('svg g[tabindex="0"]'),'график с клавиатуры');
     point.focus();
     await wait(()=>chart().querySelector('.client-cash-readout')?.innerText.includes('Накоплен') || chart().querySelector('.client-cash-readout')?.innerText.includes('накопленная'),'подсказка с клавиатуры');

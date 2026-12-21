@@ -324,6 +324,7 @@ export function ClientsPage(): ReactElement {
         {visible.map((card) => (
           <div className="catalog-entry" key={card.id}>
             <button
+              data-client-id={card.id}
               onClick={() => setOpenId(card.id)}
               className="client-ledger-grid client-ledger-row w-full text-left"
             >
@@ -352,7 +353,7 @@ export function ClientsPage(): ReactElement {
                   max={moneyMax}
                 />
               </span>
-              <span className="client-ledger-cell">
+              <span className="client-ledger-cell" data-worked-minutes={card.minutes}>
                 <span className="client-cell-label">Отработано</span>
                 {formatMinutes(card.minutes)}
                 <ComparisonBar value={card.minutes} max={timeMax} time />

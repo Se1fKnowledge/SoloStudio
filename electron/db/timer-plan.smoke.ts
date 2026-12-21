@@ -5,7 +5,7 @@ import { elapsedMs } from '../../src/shared/timer-math';
 import { newTimerRun, pomodoroTotals, timerDisplay } from '../../src/shared/timer-plan';
 import { buildBackup, importBackup } from '../services/backup';
 import { listAllTasks, setTaskArchived } from '../services/catalog';
-import { advanceTimer } from '../services/scheduler';
+import { advanceTimer, pauseFromUser } from '../services/scheduler';
 import { listSessions } from '../services/sessions';
 import { getSettings, saveSettings } from '../services/settings';
 import * as timer from '../services/timer';
@@ -163,6 +163,25 @@ function checkIntervals(hourlyId: string, fixedId: string): void {
     assert.equal(timer.stopTimer()?.minutes, 2);
     assert.equal(saved(unlimited.id).pausedMs, 6 * minute);
 
+    // Явная команда не выполняет автопаузу, но соблюдает сроки отсчёта и Pomodoro.
+    timer.startTimer(count);
+    now += 2 * minute;
+    pauseFromUser();
+    assert.equal(active().pausedAt, now);
+    assert.equal(active().autoPauseReason, null);
+    timer.discardTimer();
+    const expired = timer.startTimer(count);
+    now += 11 * minute;
+    pauseFromUser();
+    assert.equal(timer.getActiveSession(), null);
+    assert.equal(saved(expired.id).endedAt, expired.startedAt + 10 * minute);
+    timer.startTimer(focus);
+    now += 2 * minute;
+    pauseFromUser();
+    assert.equal(active().autoPauseReason, 'break');
+    assert.equal(state().breakEndsAt, now + minute);
+    timer.discardTimer();
+
     timer.startTimer({ ...focus, plan: { mode: 'countdown', minutes: 5 } });
     assert.equal(after(2), null); // отметка для восстановления
     timer.detectRecoveryOnStartup();
@@ -263,9 +282,13 @@ export async function timerPlanChecks(window: BrowserWindow) {
     if(!clock.innerText.includes('Фокус 1 из 4'))throw new Error('Потерян режим при уходе с вкладки');
     clock.click();await sleep();
     await click('Пауза');
-    await wait(()=>document.querySelector('.running-timer')?.innerText.includes('На паузе'), 'пауза');
+    await wait(()=>document.querySelector('.running-timer[data-paused="true"]')?.innerText.includes('На паузе'), 'ручная пауза без причины простоя');
+    const paused=await window.solostudio.timer.state();
+    if(!paused.active?.pausedAt||paused.active.autoPauseReason!==null)
+      throw Error('Ручная пауза не записана в активную сессию: '+JSON.stringify(paused.active));
     if(document.body.innerText.includes(' — идёт'))throw new Error('В журнале таймер не на паузе');
     await click('Продолжить');
+    await wait(()=>document.querySelector('.running-timer[data-paused="false"]'),'продолжение после ручной паузы');
     await click('Остановить и учесть');
     await idle();
     await click(setup);
