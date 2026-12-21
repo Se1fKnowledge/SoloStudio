@@ -1411,10 +1411,9 @@ button.plan-grip[draggable='true']:active {
 }
 .client-ledger-grid {
   display: grid;
-  grid-template-columns: minmax(140px, 1.55fr) minmax(108px, 1.2fr) minmax(95px, 1fr) minmax(
-      90px,
-      0.86fr
-    ) minmax(85px, 0.75fr);
+  grid-template-columns:
+    minmax(140px, 1.55fr) minmax(108px, 1.2fr) minmax(95px, 1fr) minmax(90px, 0.86fr)
+    minmax(85px, 0.75fr);
   gap: 12px;
   align-items: center;
   padding: 9px 14px;
@@ -1527,9 +1526,12 @@ button.plan-grip[draggable='true']:active {
   margin: 0 6px;
   overflow-x: auto;
 }
+.client-cash-frame {
+  position: relative;
+  min-width: 500px;
+}
 .client-cash-plot svg {
   width: 100%;
-  min-width: 500px;
   height: auto;
   display: block;
 }
@@ -1564,8 +1566,19 @@ button.plan-grip[draggable='true']:active {
   stroke: var(--ss-accent);
   stroke-width: 2;
 }
-.client-cash-plot svg g[tabindex]:focus-visible {
+.client-cash-points {
+  position: absolute;
+  display: flex;
+}
+.client-cash-points > button {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+.client-cash-points > button:focus-visible {
   outline: 2px solid var(--ss-accent);
+  outline-offset: -3px;
 }
 .client-cash-readout,
 .client-cash-message {

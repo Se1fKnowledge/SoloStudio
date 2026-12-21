@@ -267,7 +267,7 @@ export async function clientCashChecks(window: BrowserWindow) {
   assert.equal(latest.awaitingAsOf, today);
   assert.deepEqual(latest.awaiting, [{ currency: 'RUB', amountMinor: 450000 }]);
   assert.equal(latest.received.find((r) => r.currency === 'RUB')?.amountMinor, 750000);
-  return await window.webContents.executeJavaScript(`(async()=>{
+  await window.webContents.executeJavaScript(`(async()=>{
     const main=document.querySelector('main');
     const wait=async(f,label)=>{for(let i=0;i<100;i++){const v=f();if(v)return v;await new Promise(r=>setTimeout(r,45));}throw Error(label+' '+main.innerText.slice(-275));};
     const pick=(root,label)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
@@ -313,10 +313,62 @@ export async function clientCashChecks(window: BrowserWindow) {
     if(matchingAmount(chart(),'90 000')||!matchingAmount(chart(),'2 000'))throw Error('неверная область расходов или платежей');
     pick(chart(),'USD').click();
     await wait(()=>matchingAmount(chart(),'1 200')&&!matchingAmount(chart(),'7 800'),'валюта графика');
-    const point=await wait(()=>chart().querySelector('svg g[tabindex="0"]'),'график с клавиатуры');
-    point.focus();
-    await wait(()=>chart().querySelector('.client-cash-readout')?.innerText.includes('Накоплен') || chart().querySelector('.client-cash-readout')?.innerText.includes('накопленная'),'подсказка с клавиатуры');
     if(!main.innerText.includes('Проекты клиента'))throw Error('прежняя структура карточки не сохранилась');
-    return { mode:true,multiCurrency:true,asOf:true,archive:true,clientScope:true,keyboard:true };
   })()`);
+
+  // sendInputEvent не доставляет клавиатуру в скрытое окно. Показываем только
+  // временное окно этой фазы smoke и проверяем настоящее перемещение фокуса.
+  const wasVisible = window.isVisible();
+  try {
+    if (!wasVisible) window.show();
+    window.focus();
+    window.webContents.focus();
+    const periods = (await window.webContents.executeJavaScript(`(async()=>{
+      const root=document.querySelector('[aria-label="Денежный результат по клиенту"]');
+      const currencies=root.querySelectorAll('[aria-label="Валюта графика клиента"] button');
+      const points=[...root.querySelectorAll('button[data-cash-point]')];
+      const previous=currencies[currencies.length-1];
+      if(!previous||points.length<2||points[0].tabIndex!==0||points[1].tabIndex!==-1)
+        throw Error('У графика нет двух периодов или единой точки входа с клавиатуры');
+      for(let n=0;n<100&&!document.hasFocus();n++)await new Promise(r=>setTimeout(r,40));
+      if(!document.hasFocus())throw Error('Окно не получило клавиатурный фокус');
+      previous.focus();
+      if(document.activeElement!==previous)throw Error('Перед Tab валюта не получила фокус');
+      return points.slice(0,2).map(point=>point.dataset.cashPoint);
+    })()`)) as [string, string];
+
+    const key = (keyCode: 'Tab' | 'Right') => {
+      window.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      window.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    };
+    const checkPoint = async (date: string, label: string) => {
+      await window.webContents.executeJavaScript(`(async()=>{
+        const date=${JSON.stringify(date)}, label=${JSON.stringify(label)};
+        const readout=()=>document.querySelector('.client-cash-readout');
+        for(let i=0;i<100;i++){
+          if(document.activeElement?.getAttribute('data-cash-point')===date&&
+            readout()?.getAttribute('data-cash-period')===date&&
+            readout().innerText.includes('накопленная разница'))return;
+          await new Promise(r=>setTimeout(r,40));
+        }
+        throw Error(label+' не показал данные '+date+
+          '; фокус: '+(document.activeElement?.outerHTML.slice(0,180)??'нет')+
+          '; подсказка: '+(readout()?.innerText??'нет'));
+      })()`);
+    };
+    key('Tab');
+    await checkPoint(periods[0], 'Tab');
+    key('Right');
+    await checkPoint(periods[1], 'Стрелка вправо');
+  } finally {
+    if (!wasVisible) window.hide();
+  }
+  return {
+    mode: true,
+    multiCurrency: true,
+    asOf: true,
+    archive: true,
+    clientScope: true,
+    keyboard: true
+  };
 }
