@@ -1635,3 +1635,268 @@ button.plan-grip[draggable='true']:active {
     clip-path: none;
   }
 }
+
+/* Directory: the client headings change the view, not the set of matching projects. */
+.project-directory {
+  min-width: 0;
+}
+.project-directory-tools {
+  padding: 0 0 8px;
+}
+.project-dir-filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.project-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.project-filter-chips button {
+  background: var(--ss-tint);
+  color: var(--ss-accent);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.project-directory-summary {
+  color: var(--ss-ink-3);
+  font-size: 12px;
+  margin: 1px 0 8px;
+}
+.project-directory-table {
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-radius);
+  background: var(--ss-surface);
+}
+.project-directory-grid {
+  display: grid;
+  grid-template-columns: minmax(125px, 1.6fr) minmax(68px, 0.87fr) minmax(72px, 0.72fr) minmax(
+      56px,
+      0.52fr
+    ) minmax(76px, 0.8fr) minmax(84px, 0.86fr) minmax(83px, 0.9fr);
+  gap: 8px;
+  align-items: center;
+  padding: 9px 13px;
+  font-size: 12px;
+}
+.project-directory[data-grouped='true'] .project-directory-grid {
+  grid-template-columns: minmax(130px, 2fr) minmax(76px, 0.79fr) minmax(58px, 0.65fr) minmax(
+      78px,
+      0.87fr
+    ) minmax(90px, 0.9fr) minmax(85px, 0.85fr);
+}
+.project-directory-columns {
+  padding-inline-end: 55px;
+  background: var(--ss-surface-2);
+  border-radius: var(--ss-radius) var(--ss-radius) 0 0;
+  color: var(--ss-ink-2);
+  font-weight: 640;
+}
+.project-directory-columns button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-align: start;
+  min-width: 0;
+}
+.project-directory-columns button span {
+  overflow-wrap: anywhere;
+}
+.project-directory-columns button svg {
+  flex-shrink: 0;
+}
+.project-directory-columns button:hover,
+.project-directory-columns button[data-active='true'] {
+  color: var(--ss-accent);
+}
+.project-directory-row {
+  width: 100%;
+  text-align: start;
+  min-height: 54px;
+}
+.project-directory[data-grouped='true'] .project-directory-row {
+  padding-inline-start: 32px;
+}
+.project-directory[data-grouped='true'] .project-directory-columns {
+  padding-inline-start: 32px;
+}
+.project-directory-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.project-directory-name > span:first-child {
+  flex-shrink: 0;
+}
+.project-directory-name small,
+.project-directory-row small {
+  display: block;
+  color: var(--ss-ink-3);
+  font-size: 10px;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+.project-directory-row > span:not(:first-child) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-status[data-status='active'] {
+  color: var(--ss-ok);
+}
+.project-status[data-status='paused'] {
+  color: var(--ss-warn);
+}
+.project-status[data-status='complete'] {
+  color: var(--ss-ink-2);
+}
+.project-client-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 13px;
+  text-align: start;
+  border-top: 1px solid var(--ss-line);
+  font-weight: 650;
+  background: color-mix(in srgb, var(--ss-bg) 65%, var(--ss-surface));
+  min-height: 43px;
+}
+.project-client-heading:hover {
+  background: var(--ss-surface-2);
+}
+.project-client-heading small {
+  color: var(--ss-ink-3);
+  font-weight: 450;
+  margin-inline-start: 9px;
+}
+.project-client-group .project-directory-entry:last-child {
+  border-bottom: 0;
+}
+.project-logo {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 8px;
+  background: var(--ss-surface-2);
+}
+.project-logo > span {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-weight: 650;
+}
+.project-logo > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.project-identity-line,
+.project-logo-editor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.project-identity-line {
+  margin-top: 6px;
+}
+.project-logo-editor {
+  margin-bottom: 14px;
+  align-items: flex-start;
+}
+.project-filter-popover {
+  position: fixed;
+  z-index: 55;
+  width: min(308px, calc(100vw - 16px));
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--ss-line);
+  border-radius: 9px;
+  background: var(--ss-surface);
+  color: var(--ss-ink);
+  box-shadow: 0 9px 25px #06091345;
+  display: grid;
+  gap: 10px;
+  font-size: 12px;
+}
+.project-filter-popover > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--ss-line);
+  padding-bottom: 8px;
+}
+.project-filter-popover > header span {
+  display: flex;
+  gap: 7px;
+}
+.project-filter-popover > header strong {
+  font-size: 14px;
+}
+.project-filter-popover > header button {
+  color: var(--ss-accent);
+}
+.project-filter-popover :is(fieldset, label) {
+  min-width: 0;
+}
+.project-filter-popover label:not(.project-filter-check) {
+  display: grid;
+  gap: 4px;
+}
+.project-filter-popover :is(legend, p) {
+  color: var(--ss-ink-2);
+  margin-bottom: 4px;
+}
+.project-filter-popover :is(select, input:not([type='checkbox'])) {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--ss-line);
+  border-radius: 5px;
+  background: var(--ss-surface-2);
+  color: var(--ss-ink);
+}
+.project-filter-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0;
+}
+.project-filter-pair,
+.project-filter-order {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.project-filter-order button {
+  padding: 5px 4px;
+  border: 1px solid var(--ss-line);
+  border-radius: 6px;
+}
+.project-filter-order button[aria-pressed='true'] {
+  background: var(--ss-tint);
+  color: var(--ss-accent);
+}
+.project-filter-order button:disabled {
+  opacity: 0.42;
+}
+@media (max-width: 1020px) {
+  .project-directory-grid {
+    gap: 5px;
+    padding-inline-start: 8px;
+    grid-template-columns: minmax(112px, 1.6fr) minmax(59px, 0.83fr) minmax(62px, 0.72fr) minmax(
+        47px,
+        0.55fr
+      ) minmax(67px, 0.8fr) minmax(64px, 0.83fr) minmax(70px, 0.83fr);
+  }
+  .project-directory[data-grouped='true'] .project-directory-grid {
+    padding-inline-start: 22px;
+  }
+}

@@ -151,6 +151,80 @@ export async function runDemoChecks(
     await sleep(400);
     writeFileSync(shot + '.' + name + '.png', (await window.webContents.capturePage()).toPNG());
   }
+  async function projectScreens() {
+    const label = 'Интернет-магазин';
+    const row = '[aria-label="Открыть проект ' + label + '"]';
+    const ready = 'document.querySelector(' + JSON.stringify(row) + ')';
+    window.setContentSize(1430, 900);
+    window.showInactive();
+    await run(`document.querySelector('nav [aria-label="Настройки"]').click()`);
+    const darkTheme = `[...document.querySelectorAll('main button')].find(b=>b.textContent.includes('Тёмная'))`;
+    await waitFor(darkTheme);
+    await run(`${darkTheme}.click()`);
+    await waitFor(`document.documentElement.dataset.theme==='dark'`);
+    await run(`document.querySelector('nav [aria-label="Проекты"]').click()`);
+    await waitFor(ready);
+    await run(`document.querySelector('[aria-label="Изменить проект Интернет-магазин"]').click()`);
+    await waitFor(`document.querySelector('dialog input[aria-label="Файл логотипа проекта"]')`);
+    await run(`(async()=>{
+      const input=document.querySelector('dialog input[aria-label="Файл логотипа проекта"]');
+      if(!input)throw Error('В редакторе нет выбора логотипа');
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+      const c=canvas.getContext('2d');
+      c.fillStyle='#3a2e5c';c.fillRect(0,0,128,128);
+      c.strokeStyle='#d4c2ff';c.lineWidth=7;c.lineCap='round';c.lineJoin='round';
+      c.beginPath();c.moveTo(31,47);c.lineTo(98,47);c.lineTo(92,63);c.lineTo(36,63);c.closePath();
+      c.moveTo(39,64);c.lineTo(39,89);c.lineTo(89,89);c.lineTo(89,64);
+      c.moveTo(57,89);c.lineTo(57,73);c.lineTo(71,73);c.lineTo(71,89);c.stroke();
+      const image=await new Promise(r=>canvas.toBlob(r,'image/png'));
+      const transfer=new DataTransfer();transfer.items.add(new File([image],'shop.png',{type:'image/png'}));
+      input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await waitFor(`document.querySelector('dialog img')?.naturalWidth===128`);
+    await run(
+      `[...document.querySelectorAll('dialog button')].find(b=>b.innerText.trim()==='Сохранить').click()`
+    );
+    await waitFor(
+      `!document.querySelector('dialog[open]') && ${ready}?.querySelector('img')?.naturalWidth===128`
+    );
+    await run(`document.querySelector('[aria-label="Фильтр: Клиент"]').click()`);
+    await waitFor(`document.querySelector('.project-filter-order button')`);
+    await run(
+      `document.querySelector('.project-filter-order button').click();[...document.querySelectorAll('.project-filter-popover header button')].find(b=>b.textContent.trim()==='Закрыть').click()`
+    );
+    await waitFor(
+      `document.querySelector('.project-directory-columns button[data-active="true"]')?.textContent.includes('Клиент')`
+    );
+    await capture('project-flat');
+    await run(
+      `[...document.querySelectorAll('[aria-label="Вид проектов"] button')].find(b=>b.textContent==='По клиентам').click()`
+    );
+    await waitFor(`document.querySelectorAll('.project-client-heading[aria-expanded="false"]').length>0 &&
+      document.querySelector('.project-client-heading[aria-expanded="true"]') && ${ready}`);
+    await capture('project-grouped');
+    await run(`document.querySelector('[aria-label="Фильтр: Валюта"]').click()`);
+    await waitFor(`document.querySelector('.project-filter-popover input[type="checkbox"]')`);
+    await run(
+      `[...document.querySelectorAll('.project-filter-check')].find(x=>x.textContent.trim().startsWith('RUB')).querySelector('input').click()`
+    );
+    await waitFor(
+      `document.querySelector('[aria-label="Снять: RUB"]') && document.querySelector('.project-filter-popover') && ${ready}`
+    );
+    await capture('project-filter');
+    await run(
+      `[...document.querySelectorAll('.project-filter-popover header button')].find(b=>b.textContent.trim()==='Закрыть').click(); ${ready}.click()`
+    );
+    await waitFor(`document.querySelector('.project-identity-line .project-logo img')?.naturalWidth===128 &&
+      document.querySelector('.project-identity-line h1')?.textContent==='Интернет-магазин'`);
+    await capture('project-header');
+    await run(
+      `[...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='К списку').click()`
+    );
+    await waitFor(`document.querySelector('[aria-label="Вид проектов"]')`);
+    await run(`[...document.querySelectorAll('[aria-label="Вид проектов"] button')].find(b=>b.textContent==='Списком').click();
+      [...document.querySelectorAll('.project-filter-chips button')].find(b=>b.textContent==='Сбросить')?.click()`);
+    await waitFor(ready);
+  }
   try {
     const stats = checkExamples();
     await waitFor(
@@ -185,11 +259,10 @@ export async function runDemoChecks(
         await waitFor(`document.querySelectorAll('.catalog-entry').length===6`);
       await capture(name);
       if (name === 'projects') {
-        await waitFor(
-          `[...document.querySelectorAll('.catalog-entry button')].some(b=>b.innerText.includes('смешанный'))`
-        );
+        if (shot) await projectScreens();
+        await waitFor(`document.querySelector('[aria-label="Открыть проект Интернет-магазин"]')`);
         await run(
-          `[...document.querySelectorAll('.catalog-entry button')].find(b=>b.innerText.includes('смешанный')).click()`
+          `document.querySelector('[aria-label="Открыть проект Интернет-магазин"]').click()`
         );
         await waitFor(`document.querySelector('[aria-label="Расчёты за весь проект"]')`);
         await capture('contract');

@@ -41,6 +41,7 @@ import { useTimer } from '../../store/timer';
 import { Avatar } from '@shared/ui/Avatar';
 import { contactRows, linkRows } from '@shared/client-profile';
 import { prepareAvatar } from '../clients/avatar';
+import { ProjectLogo } from '../projects/ProjectLogo';
 import { ContactFields, ResourceFields } from '../clients/ProfileFields';
 
 /**
@@ -266,6 +267,25 @@ export function ProjectForm({
       .catch(() => setClientOptions([]));
   }, [clientId, initial, newClient]);
   const [name, setName] = useState(initial?.name ?? '');
+  const [logo, setLogo] = useState<string | null>(initial?.logo ?? null);
+  const [logoError, setLogoError] = useState('');
+  const [preparingLogo, setPreparingLogo] = useState(false);
+  const pending = busy || tagPending || preparingLogo;
+  async function loadLogo(file: File) {
+    setPreparingLogo(true);
+    setLogoError('');
+    try {
+      setLogo(await prepareAvatar(file, 'contain'));
+    } catch {
+      setLogoError(
+        file.size > 16 * 1024 * 1024
+          ? 'Выберите файл до 16 МБ.'
+          : 'Не удалось открыть логотип. Попробуйте другое изображение.'
+      );
+    } finally {
+      setPreparingLogo(false);
+    }
+  }
   const [note, setNote] = useState(initial?.note ?? '');
   const [currency, setCurrency] = useState(initial?.currency ?? defaults?.defaultCurrency ?? 'RUB');
   const [billingMode, setBillingMode] = useState<BillingMode>(initial?.billingMode ?? 'hourly');
@@ -283,11 +303,12 @@ export function ProjectForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy || tagPending) return;
+          if (pending) return;
           void save(
             () =>
               saveProject(initial?.id ?? null, {
                 clientId: client,
+                logo,
                 tagIds,
                 name,
                 note,
@@ -334,6 +355,53 @@ export function ProjectForm({
           </>
         )}
 
+        <div className="project-logo-editor">
+          <ProjectLogo name={name} logo={logo} size={50} />
+          <div>
+            <label
+              className={
+                plainButton +
+                ' inline-flex cursor-pointer text-xs focus-within:ring-2 focus-within:ring-accent'
+              }
+            >
+              {preparingLogo ? 'Обработка…' : logo ? 'Заменить логотип' : 'Выбрать логотип'}
+              <input
+                type="file"
+                accept="image/*"
+                aria-label="Файл логотипа проекта"
+                className="sr-only"
+                disabled={pending}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void loadLogo(file);
+                }}
+              />
+            </label>
+            {logo && (
+              <button
+                type="button"
+                className={smallButton}
+                disabled={pending}
+                onClick={() => {
+                  setLogo(null);
+                  setLogoError('');
+                }}
+              >
+                Убрать логотип
+              </button>
+            )}
+            {logoError ? (
+              <p role="alert" className="mt-1 text-xs text-danger">
+                {logoError}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-ink-3">
+                Файл на компьютере. Без логотипа будут инициалы.
+              </p>
+            )}
+          </div>
+        </div>
         <Field label="Название">
           <input
             className={inputClass}
@@ -462,7 +530,7 @@ export function ProjectForm({
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
+          <button type="submit" className={primaryButton} disabled={pending}>
             Сохранить
           </button>
         </div>

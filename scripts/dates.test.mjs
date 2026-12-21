@@ -1,6 +1,12 @@
 // Запуск из корня проекта (Node.js 22.6+): node --experimental-strip-types scripts/dates.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  groupProjects,
+  projectDefaults,
+  projectRanges,
+  visibleProjects
+} from '../src/shared/project-directory.ts';
 import { awaitingByCurrency, clientCashBuckets } from '../src/shared/client-finance.ts';
 import { rangeFor, shiftRange } from '../src/shared/periods.ts';
 import {
@@ -174,4 +180,101 @@ test('Границы недель и месяцев обрезаются до в
   assert.equal(months.buckets[0].from, '2026-10-05');
   assert.equal(months.buckets.at(-1).to, '2027-03-15');
   assert.equal(months.buckets.at(-1).cumulativeMinor, -100);
+});
+
+const sampleProject = (
+  id,
+  clientId,
+  clientName,
+  currency,
+  minutes,
+  endsOn,
+  totals,
+  extra = {}
+) => ({
+  id,
+  clientId,
+  clientName,
+  name: id,
+  currency,
+  minutes,
+  endsOn,
+  totals,
+  tags: [],
+  completedAt: null,
+  pausedAt: null,
+  ...extra
+});
+const fixtureProjects = [
+  sampleProject('Каталог', 'b', 'Берег', 'RUB', 120, '2026-12-21', [
+    { currency: 'RUB', amountMinor: 120000 }
+  ]),
+  sampleProject('Поддержка', 'b', 'Берег', 'RUB', 30, null, []),
+  sampleProject(
+    'Экспорт',
+    'i',
+    'Искра',
+    'USD',
+    180,
+    '2026-12-30',
+    [{ currency: 'USD', amountMinor: 600 }],
+    { pausedAt: 1 }
+  ),
+  sampleProject(
+    'Аккаунт',
+    'i',
+    'Искра',
+    'RUB',
+    200,
+    '2027-01-02',
+    [{ currency: 'RUB', amountMinor: 340000 }],
+    { completedAt: 1 }
+  )
+];
+test('Проекты: поиск, клиент, статус, валюта, время и срок работают вместе до группировки', () => {
+  const f = {
+    ...projectDefaults,
+    query: 'берег',
+    clientId: 'b',
+    statuses: ['active'],
+    currencies: ['RUB'],
+    hoursFrom: '1,5',
+    deadlineTo: '2026-12-31'
+  };
+  assert.deepEqual(
+    visibleProjects(fixtureProjects, f).map((x) => x.id),
+    ['Каталог']
+  );
+  const [group] = groupProjects(visibleProjects(fixtureProjects, f));
+  assert.deepEqual(
+    [group.id, group.name, group.rows.map((x) => x.id)],
+    ['b', 'Берег', ['Каталог']]
+  );
+  assert.deepEqual(
+    visibleProjects(fixtureProjects, { ...projectDefaults, withoutDeadline: true }).map(
+      (x) => x.id
+    ),
+    ['Поддержка']
+  );
+  assert.equal(projectRanges({ ...projectDefaults, hoursFrom: '10', hoursTo: '2' }).badHours, true);
+});
+test('Проекты: денежная сортировка использует только выбранную валюту, пропуски идут в конце', () => {
+  assert.deepEqual(
+    visibleProjects(fixtureProjects, {
+      ...projectDefaults,
+      order: 'amount',
+      amountCurrency: 'RUB',
+      descending: true
+    }).map((x) => x.id),
+    ['Аккаунт', 'Каталог', 'Поддержка', 'Экспорт']
+  );
+  assert.deepEqual(
+    visibleProjects(fixtureProjects, {
+      ...projectDefaults,
+      amountCurrency: 'USD',
+      amountFrom: '1'
+    }).map((x) => x.id),
+    ['Экспорт']
+  );
+  assert.equal(projectRanges({ ...projectDefaults, amountFrom: '1' }).badAmount, true);
 });

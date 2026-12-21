@@ -81,6 +81,8 @@ export const projects = sqliteTable(
       .notNull()
       .references(() => clients.id),
     name: text('name').notNull(),
+    /** Логотип проекта хранится в базе и входит в резервную копию. */
+    logo: text('logo'),
     note: text('note').notNull().default(''),
     /** Код валюты по ISO 4217: RUB, USD, EUR. Конвертация не выполняется. */
     currency: text('currency').notNull().default('RUB'),

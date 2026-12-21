@@ -1,3 +1,4 @@
+import { projectLogo } from './project-logo';
 import { app } from 'electron';
 import { validateBoard } from './workflow';
 import { boardLane } from '../../src/shared/boards';
@@ -215,6 +216,7 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
   const checked = backup as BackupFile;
   validateTimerRuns(checked);
   validateBoards(checked);
+  validateProjectLogos(checked);
   // При импорте старой копии миграции уже применены к базе-приёмнику.
   // Воссоздаём тот же начальный порядок, что и при обновлении SQLite.
   const rows = checked.tables.tasks;
@@ -290,6 +292,7 @@ export function importBackup(backup: BackupFile): { snapshot: string } {
   checkBackupMode(backup);
   validateTimerRuns(backup);
   validateBoards(backup);
+  validateProjectLogos(backup);
   const snapshot = demoMode ? '' : snapshotDatabase();
   const tables = userTables();
 
@@ -324,6 +327,17 @@ export function importBackup(backup: BackupFile): { snapshot: string } {
   }
 
   return { snapshot };
+}
+
+function validateProjectLogos(backup: BackupFile): void {
+  for (const row of backup.tables.projects ?? []) {
+    if (row.logo === undefined) continue;
+    try {
+      projectLogo(row.logo);
+    } catch {
+      throw new Error('В копии повреждён логотип проекта');
+    }
+  }
 }
 
 function validateBoards(backup: BackupFile) {

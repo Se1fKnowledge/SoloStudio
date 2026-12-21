@@ -1,3 +1,4 @@
+import { projectLogo } from './project-logo';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { boardLane, laneKey } from '../../src/shared/boards';
@@ -192,7 +193,7 @@ function positive(raw: string, currency: string) {
   if (value !== null && value <= 0) throw new Error('Сумма должна быть больше нуля');
   return value;
 }
-function projectFields(input: ProjectInput) {
+function projectFields(input: ProjectInput, currentLogo: string | null = null) {
   if (input.startsOn && input.endsOn && input.startsOn > input.endsOn) {
     throw new Error('Срок проекта раньше даты начала');
   }
@@ -206,6 +207,7 @@ function projectFields(input: ProjectInput) {
     throw new Error('Укажите плановое время в часах');
   return {
     name: requireText(input.name, 'название проекта'),
+    logo: input.logo === undefined ? currentLogo : projectLogo(input.logo),
     note: input.note.trim(),
     currency: currencyCode,
     billingMode: input.billingMode,
@@ -246,7 +248,7 @@ export function updateProject(id: string, input: ProjectInput): ProjectRow {
   const db = openDatabase();
   db.transaction((tx) => {
     const previous = getProject(id);
-    const next = projectFields(input);
+    const next = projectFields(input, previous.logo);
     if (
       (next.billingMode !== previous.billingMode || next.currency !== previous.currency) &&
       (previous.completedAt !== null ||

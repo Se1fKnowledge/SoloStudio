@@ -92,6 +92,13 @@
       "when": 1797846780002,
       "tag": "0012_project_boards",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797846780003,
+      "tag": "0013_project_logo",
+      "breakpoints": true
     }
   ]
 }

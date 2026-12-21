@@ -12,20 +12,19 @@ import {
 } from '@shared/project-billing';
 import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
-import { dayKey, humanDay } from '@shared/dates';
+import { humanDay } from '@shared/dates';
 import { Donut, Bars } from '@shared/ui/Charts';
 import { boardLane, laneKey } from '@shared/boards';
-import { SearchField } from '@shared/ui/Filters';
-import { createScreenState } from '../../store/screenState';
 import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   BILLING_MODE_RU,
+  type ClientRow,
   type EarningSlice,
   type ProjectCard,
   type ProjectDetail,
   type ProjectRateRow
 } from '@shared/ipc-api';
-import { assignedTags, TagBadge, TagDots } from '../tags/TagPicker';
+import { TagBadge, TagDots } from '../tags/TagPicker';
 import { BoardPage } from '../board/BoardPage';
 import { PlanPage } from '../plan/PlanPage';
 import { FinancePage } from '../finance/FinancePage';
@@ -33,8 +32,9 @@ import { ProjectForm, TaskForm } from '../catalog/forms';
 import { RateChangeDialog } from './RateChangeDialog';
 import { useToday } from '@/clock';
 
-const projectDefaults = { query: '', completion: '', tagId: '' };
-const useProjectFilters = createScreenState(projectDefaults);
+import { projectStatus as statusOf } from '@shared/project-directory';
+import { ProjectDirectory, useProjectFilters } from './ProjectDirectory';
+import { ProjectLogo } from './ProjectLogo';
 /**
  * Проекты: список со сводкой и карточка проекта.
  *
@@ -47,15 +47,16 @@ export function ProjectsPage(): ReactElement {
   const { period } = control;
   const [filter, select] = useProjectFilters();
   const [cards, setCards] = useState<ProjectCard[]>([]);
+  const [clients, setClients] = useState<ClientRow[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<ProjectCard | null>();
   const [error, setError] = useState<string | null>(null);
 
   function reload(): void {
-    void api()
-      .overview.projects(period, null)
-      .then((rows) => {
+    void Promise.all([api().overview.projects(period, null), api().clients.list()])
+      .then(([rows, people]) => {
         setCards(rows);
+        setClients(people);
         setError(null);
       })
       .catch((cause: unknown) => setError(String(cause)));
@@ -76,18 +77,6 @@ export function ProjectsPage(): ReactElement {
     );
   }
 
-  const tags = assignedTags(cards);
-  const tagId = tags.some((tag) => tag.id === filter.tagId) ? filter.tagId : '';
-  const search = filter.query.trim().toLocaleLowerCase();
-  const visible = cards.filter(
-    (card) =>
-      (!tagId || card.tags.some((tag) => tag.id === tagId)) &&
-      (!filter.completion || statusOf(card) === filter.completion) &&
-      [card.name, card.clientName].some((text) => text.toLocaleLowerCase().includes(search))
-  );
-
-  const totalAmount = formatTotals(visible.flatMap((card) => card.totals));
-  const totalMinutes = visible.reduce((sum, card) => sum + card.minutes, 0);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
       {error !== null && <p className="text-sm text-danger">{error}</p>}
@@ -99,114 +88,14 @@ export function ProjectsPage(): ReactElement {
         </button>
       </div>
 
-      <section className="rounded-app border border-line bg-surface">
-        <div className="task-filters border-b border-line px-4 py-3">
-          <SearchField
-            label="Проект или клиент"
-            value={filter.query}
-            onChange={(query) => select({ ...filter, query })}
-          />
-          <select
-            aria-label="Состояние проекта"
-            data-active={!!filter.completion}
-            value={filter.completion}
-            onChange={(event) => select({ ...filter, completion: event.target.value })}
-          >
-            <option value="">все проекты</option>
-            <option value="active">в работе</option>
-            <option value="paused">отложенные</option>
-            <option value="complete">завершённые</option>
-          </select>
-          {!!tags.length && (
-            <select
-              aria-label="Тег проекта"
-              data-active={!!tagId}
-              value={tagId}
-              onChange={(event) => select({ ...filter, tagId: event.target.value })}
-            >
-              <option value="">Все теги</option>
-              {tags.map((tag) => (
-                <option key={tag.id} value={tag.id}>
-                  {tag.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {(search || filter.completion || tagId) && (
-            <button className="text-accent" onClick={() => select(projectDefaults)}>
-              Сбросить
-            </button>
-          )}
-          <span className="ml-auto" aria-live="polite">
-            Показано {visible.length} из {cards.length} · {formatMinutes(totalMinutes)} ·{' '}
-            {totalAmount}
-          </span>
-        </div>
-        <header className="catalog-head grid grid-cols-[2.2fr_1.4fr_0.8fr_1fr_1fr_1.4fr] gap-3 border-b border-line px-4 py-2 text-xs text-ink-3">
-          <span>проект</span>
-          <span>клиент</span>
-          <span>тариф</span>
-          <span className="text-right">времени</span>
-          <span className="text-right">заработано</span>
-          <span className="text-right">работы шли</span>
-        </header>
-
-        {cards.length === 0 && (
-          <p className="px-4 py-8 text-center text-sm text-ink-3">
-            Проектов пока нет. Проект крепится к клиенту и задаёт ставку.
-          </p>
-        )}
-
-        {cards.length > 0 && !visible.length && (
-          <p className="px-4 py-8 text-center text-sm text-ink-3">
-            По выбранным условиям проектов нет.
-          </p>
-        )}
-        {visible.map((card) => (
-          <div className="catalog-entry" key={card.id}>
-            <button
-              onClick={() => setOpenId(card.id)}
-              className="grid w-full grid-cols-[2.2fr_1.4fr_0.8fr_1fr_1fr_1.4fr] items-center gap-3 px-4 py-2.5 text-left"
-            >
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">
-                  {card.name}
-                  {card.pausedAt !== null && (
-                    <span className="ml-2 text-xs text-ink-3">отложен</span>
-                  )}
-                  {card.completedAt !== null && (
-                    <span className="ml-2 text-[11px] text-ok">завершён</span>
-                  )}
-                </span>
-                <span className="block text-[11px] text-ink-3">
-                  Задач: {card.tasksCount} · {BILLING_MODE_RU[card.billingMode]}
-                </span>
-                {!!card.tags.length && (
-                  <span className="mt-1 flex flex-wrap gap-1">
-                    {card.tags.map((tag) => (
-                      <TagBadge key={tag.id} tag={tag} />
-                    ))}
-                  </span>
-                )}
-                <ProjectAlerts project={card} />
-              </span>
-              <span className="truncate text-sm text-ink-2">{card.clientName}</span>
-              <span className={`text-xs ${card.isBillable ? 'text-ok' : 'text-ink-3'}`}>
-                {card.isBillable ? card.currency : 'не задан'}
-              </span>
-              <span className="text-right font-mono text-sm">{formatMinutes(card.minutes)}</span>
-              <span className="text-right font-mono text-sm">{formatTotals(card.totals)}</span>
-              <span className="text-right text-xs text-ink-3">{spanText(card)}</span>
-            </button>
-            <EditButton
-              compact
-              label={'Изменить проект ' + card.name}
-              onClick={() => setForm(card)}
-            />
-          </div>
-        ))}
-        <AddRow label="Новый проект" onClick={() => setForm(null)} />
-      </section>
+      <ProjectDirectory
+        cards={cards}
+        clients={clients}
+        open={setOpenId}
+        edit={setForm}
+        add={() => setForm(null)}
+        renderAlerts={(card) => <ProjectAlerts project={card} />}
+      />
 
       {form !== undefined && (
         <ProjectForm
@@ -218,8 +107,8 @@ export function ProjectsPage(): ReactElement {
               query: name.toLocaleLowerCase().includes(filter.query.trim().toLocaleLowerCase())
                 ? filter.query
                 : '',
-              tagId: ids.includes(tagId) ? tagId : '',
-              completion: filter.completion === 'active' ? 'active' : ''
+              tagId: ids.includes(filter.tagId) ? filter.tagId : '',
+              statuses: filter.statuses.includes('active') ? ['active'] : []
             })
           }
           onClose={() => {
@@ -230,17 +119,6 @@ export function ProjectsPage(): ReactElement {
       )}
     </div>
   );
-}
-
-/** «12 сентября — 3 октября» или «работ не было». */
-function spanText(card: ProjectCard): string {
-  if (card.firstAt === null && card.startsOn) return humanDay(card.startsOn);
-  const from = card.firstAt;
-  if (from === null || Number.isNaN(from)) return 'работ не было';
-  const to = card.lastAt ?? from;
-  const left = humanDay(dayKey(from));
-  const right = humanDay(dayKey(to));
-  return left === right ? left : `${left} — ${right}`;
 }
 
 type Inner = 'overview' | 'tasks' | 'board' | 'plan' | 'dashboard' | 'money';
@@ -254,13 +132,6 @@ const INNER_TABS: { id: Inner; label: string }[] = [
   { id: 'money', label: 'Деньги' }
 ];
 
-function statusOf(project: Pick<ProjectCard, 'completedAt' | 'pausedAt'>) {
-  return project.completedAt !== null
-    ? 'complete'
-    : project.pausedAt !== null
-      ? 'paused'
-      : 'active';
-}
 export function ProjectCardView({
   backLabel = 'К списку',
   id,
@@ -319,8 +190,13 @@ export function ProjectCardView({
       <header className="project-heading">
         <div className="project-identity">
           <BackButton label={backLabel} onClick={onBack} />
-          <h1>{detail.name}</h1>
-          <p>{detail.clientName}</p>
+          <div className="project-identity-line">
+            <ProjectLogo name={detail.name} logo={detail.logo} size={51} />
+            <div>
+              <h1>{detail.name}</h1>
+              <p>{detail.clientName}</p>
+            </div>
+          </div>
         </div>
         <div className="project-edit">
           <EditButton label="Изменить проект" onClick={() => setEditing(true)} />

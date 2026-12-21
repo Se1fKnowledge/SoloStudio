@@ -98,6 +98,7 @@ export interface ClientRow {
 }
 
 export interface ProjectRow {
+  logo: string | null;
   boards: ProjectBoard[];
   id: string;
   clientId: string;
@@ -153,6 +154,8 @@ export interface ClientInput {
 }
 
 export interface ProjectInput {
+  /** undefined сохраняет прежний логотип; null включает инициалы. */
+  logo?: string | null;
   tagIds?: string[];
   clientId: string;
   name: string;

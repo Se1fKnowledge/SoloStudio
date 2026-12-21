@@ -11,6 +11,15 @@ on:
   # Ручной запуск кнопкой «Run workflow» — когда сборка с ветки нужна без
   # тега: установщики тогда выкладываются артефактом на сутки.
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Только Windows
+        type: boolean
+        default: false
+      project_screenshots:
+        description: Снимки проектов Windows вместо установщиков
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -24,20 +33,7 @@ jobs:
       # Падение сборки на одной ОС не должно скрывать результат на остальных.
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            label: Windows
-            pack: pack:win
-          - os: macos-latest
-            label: macOS
-            pack: pack:mac
-          # Версия Ubuntu закреплена намеренно: ubuntu-latest переедет на Ubuntu 26
-          # в октябре 2026 года, а список системных библиотек Electron ниже
-          # подобран под 24.04. Переезжать будем осознанно, а не в тот день,
-          # когда GitHub переключит ярлык.
-          - os: ubuntu-24.04
-            label: Linux
-            pack: pack:linux
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.windows_only || inputs.project_screenshots) && '[{"os":"windows-latest","label":"Windows","pack":"pack:win"}]' || '[{"os":"windows-latest","label":"Windows","pack":"pack:win"},{"os":"macos-latest","label":"macOS","pack":"pack:mac"},{"os":"ubuntu-24.04","label":"Linux","pack":"pack:linux"}]') }}
 
     steps:
       # Полная история нужна по тегу: описание релиза берётся из сообщения тега.
@@ -107,7 +103,20 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum npm run smoke:db
 
+      - name: Снимки проектов в Windows Electron
+        if: github.event_name == 'workflow_dispatch' && inputs.project_screenshots && runner.os == 'Windows'
+        run: node scripts/projects-screens.mjs
+
+      - uses: actions/upload-artifact@v5
+        if: github.event_name == 'workflow_dispatch' && inputs.project_screenshots && runner.os == 'Windows'
+        with:
+          name: solostudio-projects-windows-screenshots
+          path: project-screens/*.project-*.png
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Установщики
+        if: github.event_name != 'workflow_dispatch' || !inputs.project_screenshots
         run: npm run ${{ matrix.pack }}
 
       # Установщики уезжают прямо в Releases, минуя хранилище артефактов.
@@ -147,7 +156,7 @@ jobs:
       # выкладываются: место под них ограничено, а проверка сборки и без того
       # выполнена шагами выше.
       - uses: actions/upload-artifact@v5
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.project_screenshots
         with:
           name: solostudio-${{ matrix.label }}
           if-no-files-found: error

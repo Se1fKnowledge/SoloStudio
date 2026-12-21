@@ -1,3 +1,4 @@
+import { projectDirectoryChecks } from './project-directory.smoke';
 import { app, BrowserWindow } from 'electron';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1655,7 +1656,7 @@ export async function runRendererSmokeTest(
         const pages = [
           has(moneyText, '+ расход') ? 'деньги' : '',
           has(clientsText, 'Заработано') && has(clientsText, 'К получению') ? 'клиенты' : '',
-          has(projectsText, 'заработано') ? 'проекты' : '',
+          has(projectsText, 'Начислено') && has(projectsText, 'По клиентам') ? 'проекты' : '',
           has(tasksText, 'Список') && has(tasksText, 'Новая задача') ? 'задачи' : '',
           has(reportsText, 'Выдать клиенту') && has(reportsText, 'Выданные отчёты') ? 'отчёты' : '',
           has(settingsText, 'Оформление') && has(settingsText, 'Резервная копия') ? 'настройки' : ''
@@ -1826,6 +1827,7 @@ export async function runRendererSmokeTest(
       report.archive = archiveChecks();
       report.boards = await boardChecks(window);
       report.clientCash = await clientCashChecks(window);
+      report.projectDirectory = projectDirectoryChecks();
     }
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась

@@ -10,7 +10,11 @@ function dataUrl(file: File): Promise<string> {
 }
 
 /** Рисуем только область, которую видно в круглом аватаре с object-cover. */
-export async function prepareAvatar(file: File): Promise<string> {
+export async function prepareAvatar(
+  file: File,
+  fit: 'cover' | 'contain' = 'cover'
+): Promise<string> {
+  if (fit === 'contain' && file.size > 16 * 1024 * 1024) throw new Error('Файл больше 16 МБ');
   let image: ImageBitmap | HTMLImageElement;
   if (file.type === 'image/svg+xml') {
     // Векторное изображение храним только в растровом виде.
@@ -34,13 +38,19 @@ export async function prepareAvatar(file: File): Promise<string> {
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Нет контекста рисования');
-    const side = Math.min(image.width, image.height);
+    const side =
+      fit === 'contain' ? Math.max(image.width, image.height) : Math.min(image.width, image.height);
     const x = (image.width - side) / 2;
     const y = (image.height - side) / 2;
     for (let size = Math.min(side, 512); size > 0; size = Math.floor(size * 0.75)) {
       canvas.width = canvas.height = size;
       context.imageSmoothingQuality = 'high';
-      context.drawImage(image, x, y, side, side, 0, 0, size, size);
+      if (fit === 'contain') {
+        const scale = size / side;
+        const w = image.width * scale;
+        const h = image.height * scale;
+        context.drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
+      } else context.drawImage(image, x, y, side, side, 0, 0, size, size);
       const result = canvas.toDataURL('image/webp', 0.9);
       if (result.startsWith('data:image/') && result.length <= AVATAR_LIMIT) return result;
     }
