@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -89,6 +90,9 @@ export function BoardPage({
   const { query, status: statusFilter } = filter;
   const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
   const boardViewport = useRef<HTMLDivElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
+  const workspaceId = useId();
+  const panelId = workspaceId + '-panel';
   const columns = useRef(new Map<string, HTMLElement>());
   const selectedProject = projects.find((row) => row.id === (lockedProjectId ?? filter.projectId));
   const [boardId, selectBoard] = useBoardId(selectedProject?.id ?? 'all');
@@ -96,6 +100,17 @@ export function BoardPage({
   const board = selectedProject
     ? (boards.find((b) => b.id === boardId) ?? boards[0]!)
     : defaultBoard();
+  const displayedBoard = selectedProject ? board.id : null;
+  useEffect(() => {
+    tabList.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  }, [displayedBoard, selectedProject?.id]);
+  function activateBoard(id: string) {
+    if (board.id === id) return;
+    selectBoard(id);
+    select({ ...defaults, projectId: filter.projectId });
+  }
   const keyOf = (card: BoardCard) => (selectedProject ? laneKey(card) : card.status);
   const addingLane = board.lanes.find((l) => l.id === adding);
   function openBoard(project: string, next: ProjectBoard) {
@@ -104,7 +119,12 @@ export function BoardPage({
     setProjects((rows) =>
       rows.map((p) =>
         p.id === project
-          ? { ...p, boards: [...projectBoards(p.boards).filter((b) => b.id !== next.id), next] }
+          ? {
+              ...p,
+              boards: projectBoards(p.boards).some((b) => b.id === next.id)
+                ? projectBoards(p.boards).map((b) => (b.id === next.id ? next : b))
+                : [...projectBoards(p.boards), next]
+            }
           : p
       )
     );
@@ -257,267 +277,305 @@ export function BoardPage({
       onPointerUp={onPointerUp}
       onPointerCancel={() => setDrag(null)}
     >
-      <section className="workspace-context" aria-label="Рабочие пространства">
-        <div className="workspace-chooser">
-          {!lockedProjectId && (
-            <label>
-              Проект
-              <select
-                aria-label="Фильтр по проекту"
-                data-active={!!filter.projectId}
-                value={filter.projectId ?? ''}
-                onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
-              >
-                <option value="">все проекты</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.clientName} · {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {selectedProject && (
-            <>
-              <label>
-                Рабочее пространство
-                <select
-                  aria-label="Рабочее пространство проекта"
-                  value={board.id}
-                  onChange={(event) => {
-                    selectBoard(event.target.value);
-                    select({ ...defaults, projectId: filter.projectId });
-                  }}
-                >
-                  {boards.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                title="Настроить пространство"
-                aria-label="Настроить пространство"
-                onClick={() => setEditor(board)}
-                className={smallButton}
-              >
-                <Icon name="edit" size={16} /> Настроить
-              </button>
-            </>
-          )}
+      {!lockedProjectId && (
+        <div className="task-filters workspace-project-picker">
+          <label>
+            Проект
+            <select
+              aria-label="Фильтр по проекту"
+              data-active={!!filter.projectId}
+              value={filter.projectId ?? ''}
+              onChange={(event) => select({ ...filter, projectId: event.target.value || null })}
+            >
+              <option value="">Все проекты</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.clientName} · {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-        {!!projects.length && (
-          <button
-            aria-label="Создать рабочее пространство"
-            className="workspace-add"
-            onClick={() => setEditor(null)}
-          >
-            <Icon name="plus" size={15} /> Создать пространство
+      )}
+      {projects.length > 0 && (!lockedProjectId || selectedProject) && (
+        <section className="workspace-strip" aria-label="Рабочие пространства">
+          {selectedProject && (
+            <div
+              className="workspace-tabs"
+              ref={tabList}
+              role="tablist"
+              aria-label="Рабочие пространства проекта"
+              onKeyDown={(event) => {
+                const tabs = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                );
+                const index = tabs.findIndex((tab) => tab === event.target);
+                if (index < 0) return;
+                const next =
+                  event.key === 'ArrowRight'
+                    ? (index + 1) % tabs.length
+                    : event.key === 'ArrowLeft'
+                      ? (index + tabs.length - 1) % tabs.length
+                      : event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? tabs.length - 1
+                          : -1;
+                if (next < 0) return;
+                event.preventDefault();
+                tabs[next]?.focus();
+                if (boards[next]) activateBoard(boards[next].id);
+              }}
+            >
+              {boards.map((item, index) => (
+                <button
+                  type="button"
+                  role="tab"
+                  key={item.id}
+                  id={workspaceId + '-tab-' + index}
+                  aria-controls={panelId}
+                  aria-selected={item.id === board.id}
+                  tabIndex={item.id === board.id ? 0 : -1}
+                  title={item.name}
+                  onClick={() => activateBoard(item.id)}
+                >
+                  <span>{item.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button type="button" className="add-task workspace-new" onClick={() => setEditor(null)}>
+            <Icon name="plus" size={15} />
+            Новое пространство
           </button>
-        )}
-      </section>
-      <div className="task-tools">
-        {!lockedProjectId && (
-          <div className="view-switch">
-            <button aria-pressed={view === 'board'} onClick={() => setView('board')}>
-              <Icon name="board" />
-              Доска
+          {selectedProject && (
+            <button
+              type="button"
+              title={'Настроить «' + board.name + '»'}
+              aria-label="Настроить пространство"
+              onClick={() => setEditor(board)}
+              className={smallButton + ' workspace-settings'}
+            >
+              <Icon name="edit" size={16} />
+              <span>Настроить</span>
             </button>
-            <button aria-pressed={view === 'list'} onClick={() => setView('list')}>
-              <Icon name="list" />
-              Список
+          )}
+        </section>
+      )}
+      <div
+        className="workspace-panel"
+        id={selectedProject ? panelId : undefined}
+        role={selectedProject ? 'tabpanel' : undefined}
+        aria-labelledby={
+          selectedProject
+            ? workspaceId + '-tab-' + boards.findIndex((item) => item.id === board.id)
+            : undefined
+        }
+      >
+        <div className="task-tools">
+          {!lockedProjectId && (
+            <div className="view-switch">
+              <button aria-pressed={view === 'board'} onClick={() => setView('board')}>
+                <Icon name="board" />
+                Доска
+              </button>
+              <button aria-pressed={view === 'list'} onClick={() => setView('list')}>
+                <Icon name="list" />
+                Список
+              </button>
+            </div>
+          )}
+          <SearchField
+            label="Поиск задач"
+            value={query}
+            onChange={(query) => select({ ...filter, query })}
+          />
+          <button className="task-primary" onClick={() => setAdding(statusFilter || 'todo')}>
+            <Icon name="plus" />
+            Новая задача
+          </button>
+        </div>
+        <div className="task-filters">
+          <select
+            aria-label="Фильтр по тегу"
+            data-active={!!filter.tagId}
+            value={filter.tagId ?? ''}
+            onChange={(e) => select({ ...filter, tagId: e.target.value || null })}
+          >
+            <option value="">все теги</option>
+            {tags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
+          <StatusFilter value={statusFilter} onChange={(status) => select({ ...filter, status })} />
+          <label>
+            <input
+              type="checkbox"
+              checked={filter.billableOnly}
+              onChange={(e) => select({ ...filter, billableOnly: e.target.checked })}
+            />{' '}
+            только оплачиваемые
+          </label>
+          {filtered && (
+            <button className="text-accent" onClick={clearFilters}>
+              Сбросить
+            </button>
+          )}
+          <span className="ml-auto" aria-live="polite">
+            Задач: {cards.length}
+            {filtered && ` из ${all.length}`}
+            {cards.length > 0 && ' · ' + formatMinutes(totalLogged(cards))}
+          </span>
+        </div>
+        {(error || problem) && (
+          <div role="alert" className="text-sm text-danger">
+            {error ?? problem}
+            <button
+              className={smallButton}
+              onClick={() => {
+                dismissError();
+                loadOptions();
+                void load();
+              }}
+            >
+              Повторить
             </button>
           </div>
         )}
-        <SearchField
-          label="Поиск задач"
-          value={query}
-          onChange={(query) => select({ ...filter, query })}
-        />
-        <button className="task-primary" onClick={() => setAdding(statusFilter || 'todo')}>
-          <Icon name="plus" />
-          Новая задача
-        </button>
-      </div>
-      <div className="task-filters">
-        <select
-          aria-label="Фильтр по тегу"
-          data-active={!!filter.tagId}
-          value={filter.tagId ?? ''}
-          onChange={(e) => select({ ...filter, tagId: e.target.value || null })}
-        >
-          <option value="">все теги</option>
-          {tags.map((tag) => (
-            <option key={tag.id} value={tag.id}>
-              {tag.name}
-            </option>
-          ))}
-        </select>
-        <StatusFilter value={statusFilter} onChange={(status) => select({ ...filter, status })} />
-        <label>
-          <input
-            type="checkbox"
-            checked={filter.billableOnly}
-            onChange={(e) => select({ ...filter, billableOnly: e.target.checked })}
-          />{' '}
-          только оплачиваемые
-        </label>
-        {filtered && (
-          <button className="text-accent" onClick={clearFilters}>
-            Сбросить
-          </button>
+        {wipLimit > 0 && inProgress > wipLimit && (
+          <p role="status" className="text-sm text-warn">
+            Лимит превышен. В работе сейчас {inProgress}, установленный максимум — {wipLimit}.
+          </p>
         )}
-        <span className="ml-auto" aria-live="polite">
-          Задач: {cards.length}
-          {filtered && ` из ${all.length}`}
-          {cards.length > 0 && ' · ' + formatMinutes(totalLogged(cards))}
-        </span>
-      </div>
-      {(error || problem) && (
-        <div role="alert" className="text-sm text-danger">
-          {error ?? problem}
-          <button
-            className={smallButton}
-            onClick={() => {
-              dismissError();
-              loadOptions();
-              void load();
-            }}
-          >
-            Повторить
-          </button>
-        </div>
-      )}
-      {wipLimit > 0 && inProgress > wipLimit && (
-        <p role="status" className="text-sm text-warn">
-          Лимит превышен. В работе сейчас {inProgress}, установленный максимум — {wipLimit}.
-        </p>
-      )}
-      {scope.length === 0 && !busy && !error && !problem && (
-        <p className="text-sm text-ink-2">
-          {lockedProjectId || filter.projectId
-            ? 'В этом проекте пока нет задач.'
-            : 'Задач пока нет.'}{' '}
-          Нажмите «Новая задача», чтобы добавить первую.
-        </p>
-      )}
-      {scope.length > 0 && cards.length === 0 && !busy && (
-        <p className="text-sm text-ink-2">
-          По выбранным условиям задач нет.{' '}
-          <button className="text-accent" onClick={clearFilters}>
-            Сбросить фильтры
-          </button>
-        </p>
-      )}
-      <div
-        className={view === 'list' ? 'task-list' : 'task-board'}
-        ref={boardViewport}
-        tabIndex={view === 'board' ? 0 : undefined}
-        role={view === 'board' ? 'region' : undefined}
-        aria-label={
-          view === 'board' ? 'Колонки задач. Стрелки влево и вправо для прокрутки.' : undefined
-        }
-        onKeyDown={(event) => {
-          if (view !== 'board' || event.target !== event.currentTarget) return;
-          const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-          if (direction) {
-            event.preventDefault();
-            event.currentTarget.scrollBy({ left: direction * 300 });
+        {scope.length === 0 && !busy && !error && !problem && (
+          <p className="text-sm text-ink-2">
+            {lockedProjectId || filter.projectId
+              ? 'В этом проекте пока нет задач.'
+              : 'Задач пока нет.'}{' '}
+            Нажмите «Новая задача», чтобы добавить первую.
+          </p>
+        )}
+        {scope.length > 0 && cards.length === 0 && !busy && (
+          <p className="text-sm text-ink-2">
+            По выбранным условиям задач нет.{' '}
+            <button className="text-accent" onClick={clearFilters}>
+              Сбросить фильтры
+            </button>
+          </p>
+        )}
+        <div
+          className={view === 'list' ? 'task-list' : 'task-board'}
+          ref={boardViewport}
+          tabIndex={view === 'board' ? 0 : undefined}
+          role={view === 'board' ? 'region' : undefined}
+          aria-label={
+            view === 'board' ? 'Колонки задач. Стрелки влево и вправо для прокрутки.' : undefined
           }
-        }}
-      >
-        {board.lanes
-          .filter((l) => !statusFilter || l.status === statusFilter)
-          .map(({ id: status, name: label, status: role }) => {
-            const column = cards.filter((card) => keyOf(card) === status);
-            const dropHere =
-              drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
+          onKeyDown={(event) => {
+            if (view !== 'board' || event.target !== event.currentTarget) return;
+            const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (direction) {
+              event.preventDefault();
+              event.currentTarget.scrollBy({ left: direction * 300 });
+            }
+          }}
+        >
+          {board.lanes
+            .filter((l) => !statusFilter || l.status === statusFilter)
+            .map(({ id: status, name: label, status: role }) => {
+              const column = cards.filter((card) => keyOf(card) === status);
+              const dropHere =
+                drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
 
-            return (
-              <section
-                key={status}
-                data-status={role}
-                data-lane={status}
-                aria-label={label}
-                ref={(el) => {
-                  if (el) columns.current.set(status, el);
-                  else columns.current.delete(status);
-                }}
-                className={dropHere ? 'task-lane drop-here' : 'task-lane'}
-              >
-                <header>
-                  <span className="status-dot" />
-                  <h2>{label}</h2>
-                  <span className="lane-count">{column.length}</span>
-                  <button
-                    aria-label={'Добавить задачу в «' + label + '»'}
-                    title="Новая задача"
-                    onClick={() => setAdding(status)}
-                  >
-                    <Icon name="plus" />
-                  </button>
-                </header>
-                <div className="lane-content">
-                  {column.map((card, index) =>
-                    view === 'list' ? (
-                      <button className="task-row" key={card.id} onClick={() => setEditing(card)}>
-                        <span className="truncate font-medium">
-                          <TagDots tags={card.tags} /> {card.title}
-                        </span>
-                        <span className="truncate">
-                          {card.clientName} · {card.projectName}
-                        </span>
-                        <span>{TASK_PRIORITY_RU[card.priority]}</span>
-                        <span>
-                          {card.includedInFee && card.isBillable
-                            ? 'В цене проекта'
-                            : card.fixedPriceMinor !== null && card.isBillable
-                              ? formatMinor(card.fixedPriceMinor, card.currency)
-                              : card.isBillable
-                                ? 'Оплачивается'
-                                : 'Без оплаты'}
-                        </span>
-                        <span className="text-right">
-                          {formatMinutes(card.loggedMinutes)}
-                          {card.estimateMinutes !== null &&
-                            ' / ' + formatMinutes(card.estimateMinutes)}
-                        </span>
-                      </button>
-                    ) : (
-                      <div key={card.id}>
-                        {dropHere && drag?.drop.index === index && <DropLine />}
-                        <Card
-                          card={card}
-                          dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
-                          onGrab={(event) => {
-                            if (event.button !== 0) return;
-                            event.currentTarget.setPointerCapture(event.pointerId);
-                            setDrag({
-                              card,
-                              originX: event.clientX,
-                              originY: event.clientY,
-                              x: event.clientX,
-                              y: event.clientY,
-                              moved: 0,
-                              drop: { status, index }
-                            });
-                          }}
-                          onToggleBillable={() => void setBillable(card.id, card.isBillable !== 1)}
-                          onOpen={() => setEditing(card)}
-                        />
-                      </div>
-                    )
-                  )}
-                  {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
-                  <button className="add-task" onClick={() => setAdding(status)}>
-                    <Icon name="plus" />
-                    Новая задача
-                  </button>
-                </div>
-              </section>
-            );
-          })}
+              return (
+                <section
+                  key={status}
+                  data-status={role}
+                  data-lane={status}
+                  aria-label={label}
+                  ref={(el) => {
+                    if (el) columns.current.set(status, el);
+                    else columns.current.delete(status);
+                  }}
+                  className={dropHere ? 'task-lane drop-here' : 'task-lane'}
+                >
+                  <header>
+                    <span className="status-dot" />
+                    <h2>{label}</h2>
+                    <span className="lane-count">{column.length}</span>
+                    <button
+                      aria-label={'Добавить задачу в «' + label + '»'}
+                      title="Новая задача"
+                      onClick={() => setAdding(status)}
+                    >
+                      <Icon name="plus" />
+                    </button>
+                  </header>
+                  <div className="lane-content">
+                    {column.map((card, index) =>
+                      view === 'list' ? (
+                        <button className="task-row" key={card.id} onClick={() => setEditing(card)}>
+                          <span className="truncate font-medium">
+                            <TagDots tags={card.tags} /> {card.title}
+                          </span>
+                          <span className="truncate">
+                            {card.clientName} · {card.projectName}
+                          </span>
+                          <span>{TASK_PRIORITY_RU[card.priority]}</span>
+                          <span>
+                            {card.includedInFee && card.isBillable
+                              ? 'В цене проекта'
+                              : card.fixedPriceMinor !== null && card.isBillable
+                                ? formatMinor(card.fixedPriceMinor, card.currency)
+                                : card.isBillable
+                                  ? 'Оплачивается'
+                                  : 'Без оплаты'}
+                          </span>
+                          <span className="text-right">
+                            {formatMinutes(card.loggedMinutes)}
+                            {card.estimateMinutes !== null &&
+                              ' / ' + formatMinutes(card.estimateMinutes)}
+                          </span>
+                        </button>
+                      ) : (
+                        <div key={card.id}>
+                          {dropHere && drag?.drop.index === index && <DropLine />}
+                          <Card
+                            card={card}
+                            dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
+                            onGrab={(event) => {
+                              if (event.button !== 0) return;
+                              event.currentTarget.setPointerCapture(event.pointerId);
+                              setDrag({
+                                card,
+                                originX: event.clientX,
+                                originY: event.clientY,
+                                x: event.clientX,
+                                y: event.clientY,
+                                moved: 0,
+                                drop: { status, index }
+                              });
+                            }}
+                            onToggleBillable={() =>
+                              void setBillable(card.id, card.isBillable !== 1)
+                            }
+                            onOpen={() => setEditing(card)}
+                          />
+                        </div>
+                      )
+                    )}
+                    {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
+                    <button className="add-task" onClick={() => setAdding(status)}>
+                      <Icon name="plus" />
+                      Новая задача
+                    </button>
+                  </div>
+                </section>
+              );
+            })}
+        </div>
       </div>
       {drag !== null && drag.moved >= DRAG_THRESHOLD && (
         <div
