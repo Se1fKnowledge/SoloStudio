@@ -223,8 +223,12 @@ export async function planningChecks(window: BrowserWindow) {
     await wait(() => !document.body.innerText.includes('Задача 1'), 'поиск внутри проекта');
     await click('Сбросить');
     await click('К списку');
-    await enter('Состояние проекта', 'complete');
-    await wait(() => document.body.innerText.includes('По выбранным условиям проектов нет'), 'состояние проекта');
+    (await wait(() => find('Фильтр: Статус'), 'фильтр в заголовке статуса')).click();
+    const statusPopup = await wait(() => document.querySelector('.project-filter-popover'), 'меню статусов проекта');
+    const completeStatus = await wait(() => [...statusPopup.querySelectorAll('label')].find(l=>l.textContent.trim()==='Завершён')?.querySelector('input'), 'флажок завершённых проектов');
+    completeStatus.click();
+    await wait(() => completeStatus.checked && find('Снять: Завершён') && document.body.innerText.includes('По выбранным условиям проектов нет'), 'состояние проекта');
+    await click('Закрыть', statusPopup);
     await click('Сбросить');
     await open('Клиенты');
     await enter('Имя или контакт', 'Несуществующий клиент');
