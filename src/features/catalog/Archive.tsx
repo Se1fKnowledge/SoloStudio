@@ -3,7 +3,7 @@ import { api } from '@/api';
 import { Modal } from '@shared/ui/Modal';
 import { plainButton, ghostButton, primaryButton, smallButton } from '@shared/ui/Field';
 import { humanDay, dayKey } from '@shared/dates';
-import type { ArchiveItem, ArchiveKind } from '@shared/ipc-api';
+import type { ArchiveItem, ArchiveKind, DeletePreview } from '@shared/ipc-api';
 import { SearchField } from '@shared/ui/Filters';
 import { Icon } from '@shared/ui/Icon';
 
@@ -32,21 +32,35 @@ export function RecordActions({
   const [action, choose] = useState<'delete' | 'archive' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const [typed, setTyped] = useState('');
+  const [attempt, retry] = useState(0);
   const remove = action === 'delete';
+  useEffect(() => {
+    let active = true;
+    if (remove) {
+      void api().archive.preview(kind, id).then((result) => {
+        if (active) setPreview(result);
+      }).catch((e) => { if (active) setError(errors(e)); });
+    }
+    return () => { active = false; };
+  }, [remove, id, kind, attempt]);
   const close = () => {
-    choose(null);
+    if (busy) return;
+    choose(null); setPreview(null); setTyped('');
     setError('');
   };
   async function confirm() {
-    if (busy) return;
+    if (busy || (remove && (!preview || preview.blockers.length || typed !== preview.name))) return;
     setBusy(true);
     try {
-      if (remove) await api().archive.remove(kind, id);
+      if (remove && preview) await api().archive.remove(kind, id, typed, preview.revision);
       else await archive(kind, id, true);
-      close();
+      choose(null); setPreview(null); setTyped('');
       onDone();
     } catch (e) {
       setError(errors(e));
+      if (remove) { setTyped(''); setPreview(null); retry((n) => n + 1); }
     } finally {
       setBusy(false);
     }
@@ -65,7 +79,7 @@ export function RecordActions({
       <button
         type="button"
         className={smallButton + ' hover:text-danger'}
-        onClick={() => choose('delete')}
+        onClick={() => { setTyped(''); setPreview(null); setError(''); choose('delete'); }}
       >
         Удалить
       </button>
@@ -74,9 +88,29 @@ export function RecordActions({
           <p className="break-words font-medium">{name}</p>
           <p className="my-3 text-sm text-ink-2">
             {remove
-              ? 'Вернуть запись будет нельзя. Записи со связанными задачами, проектами, временем или начислениями защищены от удаления.'
+              ? 'Удаление необратимо. Архив сохраняет историю и позволяет вернуть запись.'
               : 'Запись исчезнет из рабочих списков вместе с вложенными элементами. Начисления и отчёты сохранятся. Восстановить можно в разделе «Архив».'}
           </p>
+          {remove && (preview ? (
+            <div className="delete-review">
+              <strong>{kind === 'client' ? 'Вместе с клиентом' : kind === 'project' ? 'Вместе с проектом' : 'Область удаления'}</strong>
+              <ul>
+                {kind === 'client' && <li>Проекты: <b>{preview.projects}</b></li>}
+                {kind !== 'task' && <li>Задачи: <b>{preview.tasks}</b></li>}
+                <li>Отрезки времени: <b>{preview.sessions}</b></li>
+              </ul>
+              {preview.blockers.length ? <div role="alert">
+                <strong>Удаление недоступно</strong>
+                <ul>{preview.blockers.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+                Перенесите запись в архив, чтобы сохранить историю.
+              </div> : <label>Для подтверждения введите точное название: <strong>{preview.name}</strong>
+                <input className="mt-2 w-full rounded border border-line bg-surface p-2" autoComplete="off"
+                  value={typed} disabled={busy} onKeyDown={(event) => {
+                    if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); void confirm(); }
+                  }} onChange={(event) => setTyped(event.target.value)} />
+              </label>}
+            </div>
+          ) : !error && <p role="status">Проверяю связанные записи…</p>)}
           {error && (
             <p role="alert" className="my-3 text-sm text-danger">
               {error}
@@ -89,7 +123,7 @@ export function RecordActions({
             <button
               type="button"
               className={remove ? plainButton + ' text-danger' : primaryButton}
-              disabled={busy}
+              disabled={busy || (remove && (!preview || !!preview.blockers.length || typed !== preview.name))}
               onClick={() => void confirm()}
             >
               {remove ? 'Удалить навсегда' : 'Перенести в архив'}

@@ -1098,3 +1098,50 @@ button.plan-grip[draggable='true']:active {
 .calendar-range strong {
   font-weight: 500;
 }
+
+/* Project identity, navigation and time scope are separate reading levels. */
+.project-workspace,.task-workspace { min-width:0; max-width:100%; }
+.project-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; }
+.project-identity h1 { margin:5px 0 0; font-size:clamp(20px,2.4vw,30px); font-weight:675; line-height:1.15; overflow-wrap:anywhere; }
+.project-identity p { margin-top:4px; font-size:14px; color:var(--ss-ink-2); overflow-wrap:anywhere; }
+.project-edit { justify-self:end; }
+.project-nav { display:flex; gap:4px; padding-bottom:3px; overflow-x:auto; flex-shrink:0; border-bottom:1px solid var(--ss-line); }
+.project-nav button { position:relative; flex:none; padding:8px 12px; }
+.project-nav button[aria-current]::after { content:""; position:absolute; height:2px; bottom:-3px; left:8px; right:8px; background:var(--ss-accent); }
+.project-period,.project-brief header,.contract-summary header,.period-result { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+.project-period>span,.contract-summary header span,.project-brief dt,.period-result dt { font-size:12px; color:var(--ss-ink-2); }
+.project-brief,.contract-summary { padding:16px 20px; border:1px solid var(--ss-line); border-radius:var(--ss-radius); background:var(--ss-surface); }
+.project-brief h2,.contract-summary h2,.period-result h2 { font-size:15px; font-weight:650; }
+.project-brief header,.contract-summary header { justify-content:space-between; }
+.project-brief dl,.period-result dl,.contract-ledger { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:12px 20px; margin-top:14px; }
+.project-brief dd,.period-result dd { margin-top:3px; font-size:14px; }
+.period-result { padding:12px 20px; border-left:3px solid var(--ss-accent); background:var(--ss-tint); border-radius:0 var(--ss-radius) var(--ss-radius) 0; }
+.period-result dl { flex:1 1 220px; margin:0; }
+.period-result dd,.contract-ledger dd { font-variant-numeric:tabular-nums; font-weight:620; }
+.contract-ledger dd { font-size:clamp(16px,2vw,23px); }
+.contract-ledger > div:last-child { color:var(--ss-accent); }
+.project-budget { margin-top:14px; padding-top:12px; border-top:1px solid var(--ss-line); }
+.project-budget h3 { font-size:13px; font-weight:550; margin-bottom:5px; }
+.task-board { width:100%; max-width:100%; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding-bottom:4px; }
+.task-board:focus-visible { outline:2px solid var(--ss-accent); outline-offset:-2px; }
+.task-board .task-lane { flex:1 0 clamp(250px,26vw,345px); }
+.workspace-context,.workspace-chooser { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px 14px; min-width:0; }
+.workspace-context { justify-content:space-between; padding:10px 14px; background:var(--ss-surface); border:1px solid var(--ss-line); border-radius:var(--ss-radius); }
+.workspace-chooser { flex:1 1 310px; }
+.workspace-chooser label { min-width:0; max-width:100%; display:grid; gap:4px; font-size:12px; color:var(--ss-ink-2); }
+.workspace-chooser select,.workspace-add { max-width:100%; min-height:34px; background:var(--ss-surface-2); border:1px solid var(--ss-line); border-radius:7px; color:var(--ss-ink); padding:4px 9px; font-size:13px; }
+.workspace-add,.workspace-chooser button { display:inline-flex; align-items:center; gap:5px; }
+.workspace-add { color:var(--ss-accent); }
+.workspace-lane-editor { margin-top:14px; border-top:1px solid var(--ss-line); padding:14px 0 4px; }
+.workspace-lane-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(76px,105px) auto; gap:6px; align-items:center; border-bottom:1px solid var(--ss-line); padding:6px 0; font-size:13px; }
+.workspace-lane-row>input,.workspace-lane-row>select { min-width:0; }
+.delete-review { margin:12px 0; padding:12px; border:1px solid var(--ss-danger); border-radius:8px; }
+.delete-review ul { margin:6px 0 12px; padding-inline-start:18px; list-style:disc; }
+.delete-review strong { overflow-wrap:anywhere; }
+@media(max-width:580px) {
+  .project-heading { align-items:start; }
+  .project-brief,.contract-summary,.period-result { padding:12px; }
+  .workspace-lane-row { grid-template-columns:minmax(0,1fr) auto; }
+  .workspace-lane-row>input { grid-column:1/-1; }
+  .task-board .task-lane { flex-basis:min(82vw,285px); }
+}

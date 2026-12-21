@@ -51,16 +51,17 @@ export function BoardEditor({
     }
   }
   return (
-    <Modal title={initial ? 'Настроить доску' : 'Новая доска'} onClose={onClose}>
+    <Modal title={initial ? 'Настроить рабочее пространство' : 'Новое рабочее пространство'} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
       >
+        <p className="mb-4 text-sm text-ink-2">Пространство объединяет задачи одного направления внутри проекта. Его колонки задают этапы работы.</p>
         <Field label="Проект">
           <select
-            aria-label="Проект доски"
+            aria-label="Проект пространства"
             className={inputClass}
             required
             disabled={locked || !!initial}
@@ -75,9 +76,9 @@ export function BoardEditor({
             ))}
           </select>
         </Field>
-        <Field label="Название доски">
+        <Field label="Название пространства">
           <input
-            aria-label="Название доски"
+            aria-label="Название пространства"
             required
             value={name}
             onChange={(event) => rename(event.target.value)}
@@ -85,9 +86,9 @@ export function BoardEditor({
             placeholder="Например, Поддержка"
           />
         </Field>
-        <h3 className="mb-1 text-sm font-medium">Порядок колонок</h3>
+        <section className="workspace-lane-editor"><h3 className="mb-1 text-sm font-medium">Колонки и порядок</h3>
         <p className="mb-3 text-xs leading-relaxed text-ink-2">
-          Справа указан статус для общего обзора. Фиксированная цена начисляется только в колонке
+          Названия видны на доске, а статус связывает колонку с общим списком задач. Фиксированная цена начисляется только в колонке
           «Готово».
         </p>
         {lanes.map((lane, index) => {
@@ -95,7 +96,7 @@ export function BoardEditor({
           return (
             <div
               key={lane.id}
-              className="mb-2 grid grid-cols-[minmax(0,1fr)_7rem_5.5rem] items-center gap-2 text-sm"
+              className="workspace-lane-row"
             >
               <input
                 aria-label={'Название колонки ' + (index + 1)}
@@ -171,6 +172,7 @@ export function BoardEditor({
         >
           + Добавить колонку
         </button>
+        </section>
         {error && (
           <p role="alert" className="mt-2 text-sm text-danger">
             {error}
@@ -181,7 +183,7 @@ export function BoardEditor({
             Отмена
           </button>
           <button type="submit" className={primaryButton} disabled={busy || !id}>
-            Сохранить доску
+            {initial ? 'Сохранить изменения' : 'Создать пространство'}
           </button>
         </div>
       </form>

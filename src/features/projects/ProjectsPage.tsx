@@ -315,17 +315,20 @@ export function ProjectCardView({
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю проект…</p>;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <BackButton label={backLabel} onClick={onBack} />
-        <span className="text-sm font-medium">{detail.name}</span>
-        <EditButton label="Изменить проект" onClick={() => setEditing(true)} />
-        <span className="text-xs text-ink-3">{detail.clientName}</span>
-
-        <nav className="flex gap-1 rounded-lg border border-line bg-surface p-1">
+    <div className="project-workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <header className="project-heading">
+        <div className="project-identity">
+          <BackButton label={backLabel} onClick={onBack} />
+          <h1>{detail.name}</h1>
+          <p>{detail.clientName}</p>
+        </div>
+        <div className="project-edit"><EditButton label="Изменить проект" onClick={() => setEditing(true)} /></div>
+      </header>
+              <nav className="project-nav" aria-label="Разделы проекта">
           {INNER_TABS.map((item) => (
             <button
               key={item.id}
+              aria-current={tab === item.id ? "page" : undefined}
               onClick={() => {
                 setTab(item.id);
                 reload();
@@ -340,12 +343,13 @@ export function ProjectCardView({
             </button>
           ))}
         </nav>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {(tab === 'overview' || tab === 'dashboard') && (
-            <PeriodToolbar control={control} compact allowAll />
-          )}
-          <label className="flex items-center gap-2 text-xs text-ink-2">
+      {(tab === 'overview' || tab === 'dashboard') && (
+        <div className="project-period"><span>Период обзора</span><PeriodToolbar control={control} compact allowAll /></div>
+      )}
+      {tab === 'overview' && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-auto">
+          <section className="project-brief" aria-label="Условия проекта">
+            <header><h2>Условия проекта</h2>          <label className="flex items-center gap-2 text-xs text-ink-2">
             Статус
             <select
               aria-label="Статус проекта"
@@ -373,68 +377,26 @@ export function ProjectCardView({
               <option value="paused">Отложен</option>
               <option value="complete">Завершён</option>
             </select>
-          </label>
-          {detail.billingMode !== 'fixed' && (
-            <button className={smallButton} onClick={() => setRateForm(true)}>
-              сменить тариф
-            </button>
-          )}
-        </div>
-      </div>
-
-      {tab === 'overview' && (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
-          <section className="rounded-app border border-line bg-surface p-5">
-            <div className="flex flex-wrap items-start gap-4">
-              <div className="min-w-0 flex-1">
-                <h1 className="text-lg font-semibold">
-                  {detail.name}
-                  {detail.completedAt !== null && (
-                    <span className="ml-2 text-xs text-ok">завершён</span>
-                  )}
-                </h1>
-                <p className="mt-1 text-sm text-ink-2">{detail.clientName}</p>
-                {!!detail.tags.length && (
+          </label></header>
+            <dl>
+              <div><dt>Сроки</dt><dd>{detail.startsOn ? humanDay(detail.startsOn) : 'Не задано'} · {detail.endsOn ? humanDay(detail.endsOn) : 'Без срока'}</dd><ProjectAlerts project={detail} deadlineOnly /></div>
+              <div><dt>Способ расчета</dt><dd>{BILLING_MODE_RU[detail.billingMode]}</dd></div>
+              {detail.billingMode !== 'fixed' && <div><dt>{detail.billingMode === 'mixed' ? 'Дополнительный час' : 'Часовая ставка'}</dt>
+                <dd>{detail.hourlyMinor === null ? 'Не задана' : formatMinor(detail.hourlyMinor,detail.currency)+'/ч'} <button className={smallButton} onClick={() => setRateForm(true)}>Сменить тариф</button></dd></div>}
+            </dl>
+            {!!detail.tags.length && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {detail.tags.map((tag) => (
                       <TagBadge key={tag.id} tag={tag} />
                     ))}
                   </div>
                 )}
-                {detail.note !== '' && (
-                  <p className="mt-2 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>
-                )}
-              </div>
-
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
-                <dt className="text-ink-3">Расчёт</dt>
-                <dd>{BILLING_MODE_RU[detail.billingMode]}</dd>
-                {detail.billingMode !== 'fixed' && (
-                  <>
-                    <dt className="text-ink-3">
-                      {detail.billingMode === 'mixed' ? 'Доп. час' : 'Ставка'}
-                    </dt>
-                    <dd>
-                      {detail.hourlyMinor === null
-                        ? '—'
-                        : `${formatMinor(detail.hourlyMinor, detail.currency)}/ч`}
-                    </dd>
-                  </>
-                )}
-                <dt className="text-ink-3">Сроки</dt>
-                <dd>
-                  {detail.startsOn ? humanDay(detail.startsOn) : '…'} —{' '}
-                  {detail.endsOn ? humanDay(detail.endsOn) : '…'}
-                  <ProjectAlerts project={detail} deadlineOnly />
-                </dd>
-                <dt className="text-ink-3">За {PERIOD_PRESET_RU[control.preset]}</dt>
-                <dd className="font-mono">
-                  {formatMinutes(detail.minutes)} · {formatTotals(detail.totals)}
-                </dd>
-              </dl>
-            </div>
+            {detail.note && <p className="mt-3 whitespace-pre-line text-sm text-ink-2">{detail.note}</p>}
           </section>
-
+          <section className="period-result" aria-label="Итог выбранного периода"><h2>За выбранный период</h2>
+            <dl><div><dt>Учтено времени</dt><dd>{formatMinutes(detail.minutes)}</dd></div>
+            <div><dt>Начислено</dt><dd>{formatTotals(detail.totals)}</dd></div></dl>
+          </section>
           <Contract detail={detail} />
           <TaskTable detail={detail} onOpen={setTaskForm} />
           {detail.billingMode !== 'fixed' && (
@@ -714,18 +676,7 @@ function Contract({ detail: p }: { detail: ProjectDetail }) {
   const balance = p.earnedMinor - p.paidMinor;
   const fee = p.fixedFeeMinor ?? 0;
   const metrics = [
-    [
-      p.billingMode === 'hourly'
-        ? 'Ставка'
-        : p.billingMode === 'fixed'
-          ? 'По договору'
-          : 'Базовая цена',
-      p.billingMode === 'hourly'
-        ? p.hourlyMinor
-          ? money(p.hourlyMinor) + '/ч'
-          : 'Не задана'
-        : money(fee)
-    ],
+    ...(p.billingMode === 'hourly' ? [] : [[p.billingMode === 'fixed' ? 'По договору' : 'Базовая цена', money(fee)]]),
     ['Начислено', money(p.earnedMinor)],
     ['Получено', money(p.paidMinor)],
     [balance < 0 ? 'Аванс' : 'К получению', money(Math.abs(balance))]
@@ -733,13 +684,11 @@ function Contract({ detail: p }: { detail: ProjectDetail }) {
   const efficiency = (minutes: number) => money(Math.round((fee * 60) / minutes)) + '/ч';
   return (
     <section
-      className="rounded-app border border-line bg-surface p-5"
+      className="contract-summary"
       aria-label="Расчёты за весь проект"
     >
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-        За весь проект
-      </h2>
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <header><h2>Расчеты с клиентом</h2><span>За весь проект</span></header>
+      <dl className="contract-ledger">
         {metrics.map(([label, value]) => (
           <div key={label}>
             <dt className="text-xs text-ink-2">{label}</dt>
@@ -769,7 +718,7 @@ function Contract({ detail: p }: { detail: ProjectDetail }) {
         </div>
       )}
       {p.budgetMinor !== null && p.billingMode !== 'fixed' && (
-        <div className="mt-4">
+        <div className="project-budget"><h3>Бюджет проекта</h3>
           <BudgetBar spent={p.earnedMinor} budget={p.budgetMinor} currency={p.currency} />
           <p className="mt-2 text-xs text-ink-2">
             {balanceLabel(p.budgetMinor - p.earnedMinor)}

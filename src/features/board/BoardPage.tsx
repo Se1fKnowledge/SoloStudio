@@ -88,6 +88,7 @@ export function BoardPage({
   };
   const { query, status: statusFilter } = filter;
   const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
+  const boardViewport = useRef<HTMLDivElement>(null);
   const columns = useRef(new Map<string, HTMLElement>());
   const selectedProject = projects.find((row) => row.id === (lockedProjectId ?? filter.projectId));
   const [boardId, selectBoard] = useBoardId(selectedProject?.id ?? 'all');
@@ -184,6 +185,14 @@ export function BoardPage({
 
   function onPointerMove(event: ReactPointerEvent<HTMLElement>): void {
     if (drag === null) return;
+    const viewport = boardViewport.current;
+    if (view === 'board' && viewport && drag.moved >= DRAG_THRESHOLD) {
+      const edge = viewport.getBoundingClientRect();
+      if (event.clientY >= edge.top && event.clientY <= edge.bottom) {
+        if (event.clientX > edge.right - 44) viewport.scrollLeft += 28;
+        else if (event.clientX < edge.left + 44) viewport.scrollLeft -= 28;
+      }
+    }
     const moved = Math.abs(event.clientX - drag.originX) + Math.abs(event.clientY - drag.originY);
     setDrag({
       ...drag,
@@ -243,11 +252,61 @@ export function BoardPage({
 
   return (
     <div
-      className="task-workspace flex min-h-0 flex-1 flex-col gap-3"
+      className="task-workspace flex min-h-0 min-w-0 flex-1 flex-col gap-3"
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => setDrag(null)}
     >
+      <section className="workspace-context" aria-label="Рабочие пространства">
+        <div className="workspace-chooser">
+        {!lockedProjectId && (
+          <label>Проект<select
+            aria-label="Фильтр по проекту"
+            data-active={!!filter.projectId}
+            value={filter.projectId ?? ''}
+            onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
+          >
+            <option value="">все проекты</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.clientName} · {p.name}
+              </option>
+            ))}
+          </select></label>
+        )}
+        {selectedProject && (
+          <>
+            <label>Рабочее пространство<select
+              aria-label="Рабочее пространство проекта"
+              value={board.id}
+              onChange={(event) => {
+                selectBoard(event.target.value);
+                select({ ...defaults, projectId: filter.projectId });
+              }}
+            >
+              {boards.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select></label>
+            <button
+              title="Настроить пространство"
+              aria-label="Настроить пространство"
+              onClick={() => setEditor(board)}
+              className={smallButton}
+            >
+              <Icon name="edit" size={16} /> Настроить
+            </button>
+          </>
+        )}
+        </div>
+        {!!projects.length && (
+          <button aria-label="Создать рабочее пространство" className="workspace-add" onClick={() => setEditor(null)}>
+            <Icon name="plus" size={15} /> Создать пространство
+          </button>
+        )}
+      </section>
       <div className="task-tools">
         {!lockedProjectId && (
           <div className="view-switch">
@@ -272,52 +331,6 @@ export function BoardPage({
         </button>
       </div>
       <div className="task-filters">
-        {!lockedProjectId && (
-          <select
-            aria-label="Фильтр по проекту"
-            data-active={!!filter.projectId}
-            value={filter.projectId ?? ''}
-            onChange={(e) => select({ ...filter, projectId: e.target.value || null })}
-          >
-            <option value="">все проекты</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.clientName} · {p.name}
-              </option>
-            ))}
-          </select>
-        )}
-        {selectedProject && (
-          <>
-            <select
-              aria-label="Доска проекта"
-              value={board.id}
-              onChange={(event) => {
-                selectBoard(event.target.value);
-                select({ ...defaults, projectId: filter.projectId });
-              }}
-            >
-              {boards.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-            <button
-              title="Настроить доску"
-              aria-label="Настроить доску"
-              onClick={() => setEditor(board)}
-              className={smallButton}
-            >
-              <Icon name="edit" size={16} />
-            </button>
-          </>
-        )}
-        {!!projects.length && (
-          <button aria-label="Новая доска" className="text-accent" onClick={() => setEditor(null)}>
-            + Доска
-          </button>
-        )}
         <select
           aria-label="Фильтр по тегу"
           data-active={!!filter.tagId}
@@ -387,7 +400,15 @@ export function BoardPage({
           </button>
         </p>
       )}
-      <div className={view === 'list' ? 'task-list' : 'task-board'}>
+      <div className={view === 'list' ? 'task-list' : 'task-board'} ref={boardViewport}
+        tabIndex={view === 'board' ? 0 : undefined}
+        role={view === 'board' ? 'region' : undefined}
+        aria-label={view === 'board' ? 'Колонки задач. Стрелки влево и вправо для прокрутки.' : undefined}
+        onKeyDown={(event) => {
+          if (view !== 'board' || event.target !== event.currentTarget) return;
+          const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+          if (direction) { event.preventDefault(); event.currentTarget.scrollBy({ left: direction * 300 }); }
+        }}>
         {board.lanes
           .filter((l) => !statusFilter || l.status === statusFilter)
           .map(({ id: status, name: label, status: role }) => {

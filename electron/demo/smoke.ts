@@ -200,8 +200,8 @@ export async function runDemoChecks(
           `document.querySelector('[data-lane="feedback"]')?.innerText.includes('Адаптировать корзину')`
         );
         await capture('workflow');
-        await run(`document.querySelector('[aria-label="Настроить доску"]').click()`);
-        await waitFor(`document.querySelector('dialog [aria-label="Название доски"]')`);
+        await run(`document.querySelector('[aria-label="Настроить пространство"]').click()`);
+        await waitFor(`document.querySelector('dialog [aria-label="Название пространства"]')`);
         await capture('editor');
         await run(`document.querySelector('dialog [aria-label="Закрыть"]').click()`);
         await run(

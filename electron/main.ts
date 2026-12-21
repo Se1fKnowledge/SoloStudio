@@ -40,7 +40,7 @@ import {
   runRendererSmokeTest,
   runTimerSmokeTest
 } from './db/smoke';
-import { archivedItems, deleteItem } from './services/archive';
+import { archivedItems, deleteItem, previewDelete } from './services/archive';
 import * as catalog from './services/catalog';
 import * as sessions from './services/sessions';
 import * as timer from './services/timer';
@@ -213,7 +213,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.appInfo, () => collectAppInfo());
 
   ipcMain.handle(IPC.archiveList, archivedItems);
-  ipcMain.handle(IPC.archiveRemove, (_event, kind, id) => deleteItem(kind, id));
+  ipcMain.handle(IPC.archivePreview, (_event, kind, id) => previewDelete(kind, id));
+  ipcMain.handle(IPC.archiveRemove, (_event, kind, id, name, revision) => deleteItem(kind, id, name, revision));
   ipcMain.handle(IPC.projectStatus, (_event, id, status) => overview.setProjectStatus(id, status));
   ipcMain.handle(IPC.clientsList, () => {
     const rows = catalog.listClients();

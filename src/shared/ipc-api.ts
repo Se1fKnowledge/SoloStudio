@@ -28,6 +28,14 @@ export interface AppInfo {
 }
 
 export type ProjectStatus = 'active' | 'paused' | 'complete';
+export interface DeletePreview {
+  name: string;
+  projects: number;
+  tasks: number;
+  sessions: number;
+  blockers: string[];
+  revision: string;
+}
 export type ArchiveKind = 'client' | 'project' | 'task';
 export interface ArchiveItem {
   id: string;
@@ -792,7 +800,11 @@ export type RecoveryAction = 'continue' | 'close' | 'discard';
 
 /** То, что доступно в интерфейсе как window.solostudio. */
 export interface SoloStudioApi {
-  archive: { list(): Promise<ArchiveItem[]>; remove(kind: ArchiveKind, id: string): Promise<void> };
+  archive: {
+    list(): Promise<ArchiveItem[]>;
+    preview(kind: ArchiveKind, id: string): Promise<DeletePreview>;
+    remove(kind: ArchiveKind, id: string, confirmation: string, revision: string): Promise<void>;
+  };
   setProjectStatus(id: string, status: ProjectStatus): Promise<ProjectRow>;
   getAppInfo(): Promise<AppInfo>;
   demo: {
@@ -936,6 +948,7 @@ export const IPC = {
   demoExit: 'demo:exit',
 
   archiveList: 'archive:list',
+  archivePreview: 'archive:preview',
   archiveRemove: 'archive:remove',
   projectStatus: 'projects:status',
   clientsList: 'clients:list',
