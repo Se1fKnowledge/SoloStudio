@@ -7,6 +7,7 @@ import { formatMinutes, minutesFromMs } from '@shared/timer-math';
 import { formatMinor, toInputValue } from '@shared/money';
 import type { SessionView } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
+import { lockedRate } from '@shared/project-billing';
 import { NO_TARGET, TargetPicker, useTimeTargets, fixedTarget, type Target } from './TargetPicker';
 import { TagPicker } from '../tags/TagPicker';
 
@@ -49,8 +50,18 @@ export function SessionForm({
   const options = useTimeTargets();
   const fixedTask = fixedTarget(options, target.taskId);
   // При правке старого отрезка сохраняется его снимок, пока не сменили задачу.
-  const sameTask = initial !== null && initial.taskId === target.taskId;
-  const fixed = sameTask ? initial.rateSource === 'fixed' : fixedTask !== null;
+  const sameTask =
+    initial !== null &&
+    initial.taskId === target.taskId &&
+    (target.taskId !== null || initial.projectId === target.projectId);
+  const source = sameTask
+    ? initial.rateSource
+    : target.taskId
+      ? options.tasks.find((t) => t.id === target.taskId)?.payment
+      : options.projects.find((p) => p.id === target.projectId)?.billingMode === 'fixed'
+        ? 'included'
+        : null;
+  const fixed = lockedRate(source);
   const [tagIds, setTagIds] = useState<string[]>(() =>
     initial === null ? [] : initial.tags.map((tag) => tag.id)
   );
@@ -108,7 +119,12 @@ export function SessionForm({
         }}
       >
         <Field label="Задача или проект">
-          <TargetPicker value={target} options={options} onChange={setTarget} className={inputClass} />
+          <TargetPicker
+            value={target}
+            options={options}
+            onChange={setTarget}
+            className={inputClass}
+          />
         </Field>
 
         <div className="grid grid-cols-4 gap-3">
@@ -198,14 +214,16 @@ export function SessionForm({
 
         {fixed ? (
           <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2">
-            {fixedTask?.isBillable === 1 && (
+            {source === 'fixed' && fixedTask?.isBillable === 1 && (
               <strong className="block text-ink">
                 {formatMinor(fixedTask.fixedPriceMinor, fixedTask.currency)} за задачу
               </strong>
             )}
-            {fixedTask?.isBillable === 0
-              ? 'Задача без оплаты. Сохранится только время.'
-              : 'Учитываем только время. Цена задачи начисляется один раз в статусе «Готово».'}
+            {source === 'included'
+              ? 'Время уже входит в стоимость проекта.'
+              : source === 'free' || fixedTask?.isBillable === 0
+                ? 'Задача без оплаты. Сохранится только время.'
+                : 'Учитываем только время. Цена задачи начисляется один раз в статусе «Готово».'}
           </p>
         ) : (
           <>

@@ -1,3 +1,4 @@
+import { lockedRate } from '../../src/shared/project-billing';
 import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, sessionTags, tasks, workSessions } from '../db/schema';
@@ -123,7 +124,7 @@ function computeAmounts(
   }
 
   // Ввод суммы за отрезок дублировал бы цену всей задачи.
-  if (rate.rateSource === 'fixed') return { minutes, amount: 0, overridden: 0 };
+  if (lockedRate(rate.rateSource)) return { minutes, amount: 0, overridden: 0 };
 
   const manual = parseMinor(input.amount, rate.currency);
   if (manual !== null) {
@@ -246,7 +247,11 @@ export function updateSession(id: string, input: SessionInput): SessionRow {
     ? {
         rateMinorPerHour: existing.rateMinorPerHour,
         rateSource: existing.rateSource,
-        isBillable: existing.rateSource === 'fixed' ? existing.isBillable : input.isBillable ? 1 : 0,
+        isBillable: lockedRate(existing.rateSource)
+          ? existing.isBillable
+          : input.isBillable
+            ? 1
+            : 0,
         currency: existing.currency
       }
     : sessionPricing(input);

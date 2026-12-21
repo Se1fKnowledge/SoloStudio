@@ -7,6 +7,7 @@ import {
   type ReactElement
 } from 'react';
 import { api } from '@/api';
+import { outsideProject } from '@shared/project-billing';
 import { useToday } from '@/clock';
 import { addDays, daysBetween, shortDay, startOfWeek, weekdayShort } from '@shared/dates';
 import { formatMinutes } from '@shared/timer-math';
@@ -116,7 +117,6 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
 
   useEffect(() => {
     void load();
-    if (lockedProjectId) return;
     void api()
       .projects.listAll()
       .then(setProjects)
@@ -369,12 +369,19 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
           )}
 
           {items.map(({ row, header }, index) => {
+            const project = projects.find((p) => p.id === row.projectId);
             const placement = drop?.targetId === row.id ? drop.placement : null;
             return (
               <div key={row.id}>
                 {header !== null && (
                   <div className="sticky left-0 z-20 border-b border-line bg-surface-2 px-3 py-1 text-xs font-medium text-ink-2">
-                    {header}
+                    {header}{' '}
+                    {project && (project.startsOn || project.endsOn) && (
+                      <span className="ml-2 text-ink-3">
+                        {project.startsOn ? shortDay(project.startsOn) : '…'} —{' '}
+                        {project.endsOn ? shortDay(project.endsOn) : '…'}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -419,6 +426,13 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                       </div>
                       <div className="text-[11px] text-ink-3">
                         {TASK_STATUS_RU[row.status]}
+                        {project &&
+                          outsideProject(
+                            project.startsOn,
+                            project.endsOn,
+                            row.plannedFrom,
+                            row.plannedTo
+                          ) && <span className="text-danger"> · Вне сроков</span>}
                         {row.estimateMinutes !== null && ` · ${formatMinutes(row.estimateMinutes)}`}
                       </div>
                     </div>
@@ -453,7 +467,21 @@ export function PlanPage({ lockedProjectId }: { lockedProjectId?: string } = {})
                         className={`absolute inset-y-0 border-r border-line ${
                           isWeekend(day) ? 'bg-surface-2/60' : ''
                         } ${day === today ? 'bg-accent/5' : ''}`}
-                        style={{ left: (firstColumn + index) * dayWidth, width: dayWidth }}
+                        style={{
+                          left: (firstColumn + index) * dayWidth,
+                          width: dayWidth,
+                          borderLeft:
+                            day === project?.startsOn ? '2px dashed currentColor' : undefined,
+                          borderRight:
+                            day === project?.endsOn ? '2px dashed currentColor' : undefined
+                        }}
+                        title={
+                          day === project?.startsOn
+                            ? 'Начало проекта'
+                            : day === project?.endsOn
+                              ? 'Срок проекта'
+                              : undefined
+                        }
                       />
                     ))}
 

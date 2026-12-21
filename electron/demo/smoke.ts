@@ -182,6 +182,16 @@ export async function runDemoChecks(
       if (name === 'clients')
         await waitFor(`document.querySelectorAll('.catalog-entry').length===6`);
       await capture(name);
+      if (name === 'projects') {
+        await waitFor(
+          `[...document.querySelectorAll('.catalog-entry button')].some(b=>b.innerText.includes('смешанный'))`
+        );
+        await run(
+          `[...document.querySelectorAll('.catalog-entry button')].find(b=>b.innerText.includes('смешанный')).click()`
+        );
+        await waitFor(`document.querySelector('[aria-label="Расчёты за весь проект"]')`);
+        await capture('contract');
+      }
       if (name === 'clients') {
         await run(`document.querySelector('.catalog-entry button').click()`);
         await waitFor(`document.querySelector('a[href$="brand.svg"]')`);

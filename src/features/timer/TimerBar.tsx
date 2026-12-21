@@ -38,11 +38,13 @@ function ActiveTimer({ session, run }: { session: SessionView; run: TimerRun }):
   const rate =
     session.isBillable === 0
       ? 'Без оплаты'
-      : session.rateSource === 'fixed'
-        ? 'Фиксированная цена'
-        : session.rateMinorPerHour !== null
-          ? formatMinor(session.rateMinorPerHour, session.currency) + '/ч'
-          : null;
+      : session.rateSource === 'included'
+        ? 'В цене проекта'
+        : session.rateSource === 'fixed'
+          ? 'Фиксированная цена'
+          : session.rateMinorPerHour !== null
+            ? formatMinor(session.rateMinorPerHour, session.currency) + '/ч'
+            : null;
   return (
     <section
       className="running-timer rounded-app border border-line bg-surface"

@@ -1,3 +1,4 @@
+import { lockedRate } from '../../src/shared/project-billing';
 import { and, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { clients, projects, tasks, timerRuns, workSessions } from '../db/schema';
@@ -241,7 +242,7 @@ export function stopTimer(endedAtOverride?: number): SessionRow | null {
 
   // Цена могла появиться, пока таймер шёл. Почасовую ставку сохраняем со старта.
   const current = active.taskId === null ? null : sessionPricing(active);
-  const pricing = current?.rateSource === 'fixed' || active.rateSource === 'fixed' ? current : null;
+  const pricing = lockedRate(current?.rateSource) || lockedRate(active.rateSource) ? current : null;
   const rate = pricing ? pricing.rateMinorPerHour : active.rateMinorPerHour;
   const amount = rate === null ? 0 : amountMinor(minutes, rate);
 

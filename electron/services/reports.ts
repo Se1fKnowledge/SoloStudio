@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, max } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, reports, tasks, workSessions } from '../db/schema';
+import { fixedEarnings } from './fixed-earnings';
+import { clients, projects, reports, tasks, workSessions, reportCharges } from '../db/schema';
 import { newId } from './ids';
 import { currentZone, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
 import type {
@@ -32,8 +33,8 @@ import type {
  * после правок выдаётся новый отчёт под новым номером. Исправлять выданный
  * документ на месте нельзя — клиент уже видел его таким.
  *
- * Деньги берутся из снимков в отрезках (БП1), поэтому сумма в отчёте
- * совпадает с «заработано» на экране «Деньги» за тот же период и проект.
+ * Часы берутся из снимков в отрезках. Фиксированные начисления попадают
+ * отдельными строками по дате завершения и защищены от повторной выдачи.
  */
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,6 +59,7 @@ interface Collected {
   document: ReportDocument;
   /** Отрезки, которые войдут в документ при выдаче. */
   sessionIds: string[];
+  chargeKeys: string[];
   clientId: string;
 }
 
@@ -163,11 +165,66 @@ function collect(request: ReportRequest): Collected {
     sessionIds.push(session.id);
   }
 
+  const chargeKeys: string[] = [];
+  const charged = new Map(
+    db
+      .select({ key: reportCharges.chargeKey, number: reports.number })
+      .from(reportCharges)
+      .innerJoin(reports, eq(reports.id, reportCharges.reportId))
+      .where(eq(reports.projectId, request.projectId))
+      .all()
+      .map((row) => [row.key, row.number])
+  );
+  for (const { taskId, taskTitle, projectId, earnedAt, currency, amountMinor } of fixedEarnings(
+    span.from,
+    span.to,
+    [request.projectId]
+  )) {
+    const charge = taskId === null ? 'project' : 'task';
+    const key = charge + ':' + (taskId ?? projectId);
+    const number = charged.get(key);
+    if (number !== undefined) {
+      excluded.count++;
+      if (!excluded.reportNumbers.includes(number)) excluded.reportNumbers.push(number);
+      continue;
+    }
+    const group = taskId ?? key;
+    const task: ReportTask = byTask.get(group) ?? {
+      taskId,
+      title: taskTitle,
+      status: taskId ? 'done' : null,
+      minutes: 0,
+      totals: [],
+      works: []
+    };
+    task.works.push({
+      sessionId: null,
+      charge,
+      day: dayKey(earnedAt),
+      startedAt: earnedAt,
+      endedAt: earnedAt,
+      minutes: 0,
+      note: taskId ? 'Фиксированная цена задачи' : 'Завершение проекта',
+      rateMinorPerHour: null,
+      amountMinor,
+      currency,
+      isBillable: true,
+      isManual: false,
+      isEdited: false
+    });
+    task.works.sort((a, b) => a.startedAt - b.startedAt);
+    addTotal(task.totals, currency, amountMinor);
+    addTotal(totals, currency, amountMinor);
+    byTask.set(group, task);
+    chargeKeys.push(key);
+  }
+
   excluded.reportNumbers.sort((a, b) => a - b);
 
   // Задачи — в порядке первой работы по ним, работа без задачи — в конце:
   // так отчёт читается как хроника, а «прочее» не перебивает основное.
   const taskList = [...byTask.values()].sort((a, b) => {
+    if (a.taskId === null && b.taskId === null) return 0;
     if (a.taskId === null) return 1;
     if (b.taskId === null) return -1;
     return (a.works[0]?.startedAt ?? 0) - (b.works[0]?.startedAt ?? 0);
@@ -176,6 +233,7 @@ function collect(request: ReportRequest): Collected {
   return {
     clientId: project.project.clientId,
     sessionIds,
+    chargeKeys,
     document: {
       timeZone: currentZone(),
       reportId: null,
@@ -212,9 +270,9 @@ export function buildReport(request: ReportRequest): ReportDocument {
  */
 export function issueReport(request: ReportRequest): ReportDocument {
   const db = openDatabase();
-  const { document, sessionIds, clientId } = collect(request);
+  const { document, sessionIds, chargeKeys, clientId } = collect(request);
 
-  if (sessionIds.length === 0) {
+  if (sessionIds.length === 0 && !chargeKeys.length) {
     throw new Error(
       document.excluded.count > 0
         ? 'Вся работа за этот период уже выставлена в прежних отчётах'
@@ -250,6 +308,8 @@ export function issueReport(request: ReportRequest): ReportDocument {
       })
       .run();
 
+    for (const chargeKey of chargeKeys)
+      tx.insert(reportCharges).values({ chargeKey, reportId: id }).run();
     // Условие на состояние повторено и здесь: между сборкой и записью
     // отрезок мог попасть в другой отчёт, и выставлять его дважды нельзя.
     const changed = tx
@@ -327,6 +387,7 @@ export function revokeReport(reportId: string): void {
       .set({ state: 'confirmed', reportId: null })
       .where(eq(workSessions.reportId, reportId))
       .run();
+    tx.delete(reportCharges).where(eq(reportCharges.reportId, reportId)).run();
     tx.update(reports).set({ revokedAt: Date.now() }).where(eq(reports.id, reportId)).run();
   });
 }

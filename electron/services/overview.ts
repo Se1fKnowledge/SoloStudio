@@ -1,11 +1,13 @@
+import { getSettings } from './settings';
+import { hourlyRate } from './rates';
 import { clientEarnings } from '../../src/shared/client-profile';
 import { tagsByOwner, tagsByTask } from './tags';
-import { fixedTaskEarnings, taskTimeCharges } from './fixed-earnings';
+import { fixedEarnings, taskTimeCharges } from './fixed-earnings';
 import { sumByCurrency } from '../../src/shared/money';
 import { dayKey, startOfDay, endOfDay, isCalendarDay } from '../../src/shared/dates';
 import { and, asc, eq, exists, getTableColumns, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, tasks, workSessions } from '../db/schema';
+import { clients, projects, tasks, workSessions, payments } from '../db/schema';
 import type {
   ReportTotal,
   ActivityRow,
@@ -91,7 +93,7 @@ function totalsByProject(from: number, to: number): Map<string, Totals> {
     value.lastActivityAt = Math.max(value.lastActivityAt ?? 0, Number(row.last)) || null;
     result.set(row.projectId, value);
   }
-  for (const { projectId, currency, amountMinor } of fixedTaskEarnings(from, to)) {
+  for (const { projectId, currency, amountMinor } of fixedEarnings(from, to)) {
     const value = result.get(projectId) ?? emptyTotals();
     value.totals = sumByCurrency([...value.totals, { currency, amountMinor }]);
     result.set(projectId, value);
@@ -246,6 +248,20 @@ export function activityByDay(period: Period, clientId: string | string[] | null
     byDay.set(key, entry);
   }
 
+  const ids = selected
+    ? db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(inArray(projects.clientId, selected))
+        .all()
+        .map((row) => row.id)
+    : null;
+  for (const { earnedAt, currency, amountMinor } of fixedEarnings(from, to, ids)) {
+    const key = dayKey(earnedAt);
+    const entry: ActivityRow = byDay.get(key) ?? { day: key, minutes: 0, totals: [], sessions: 0 };
+    entry.totals = sumByCurrency([...entry.totals, { currency, amountMinor }]);
+    byDay.set(key, entry);
+  }
   return [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1));
 }
 
@@ -255,6 +271,8 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
   const { from, to } = periodBounds(period);
   const totals = totalsByProject(from, to);
 
+  const defaultRate = getSettings().defaultRateMinorPerHour;
+  const lifetime = period === 'all' ? totals : totalsByProject(0, Date.now());
   const conditions = [isNull(projects.archivedAt), isNull(clients.archivedAt)];
   if (clientId !== null) conditions.push(eq(projects.clientId, clientId));
 
@@ -277,11 +295,17 @@ export function listProjectCards(period: Period, clientId: string | null): Proje
     return {
       ...(row.project as ProjectRow),
       clientName: row.clientName,
+      earnedMinor:
+        lifetime.get(row.project.id)?.totals.find((t) => t.currency === row.project.currency)
+          ?.amountMinor ?? 0,
       tags: tagMap.get(row.project.id) ?? [],
       minutes: value.minutes,
       totals: value.totals,
       /** Оплачиваемый ли проект: у него есть ставка или фиксированная сумма. */
-      isBillable: row.project.rateMinorPerHour !== null || row.project.fixedFeeMinor !== null,
+      isBillable:
+        row.project.rateMinorPerHour !== null ||
+        row.project.fixedFeeMinor !== null ||
+        defaultRate > 0,
       // Границы работ: от начала (своя дата проекта или первая сессия) до
       // последней активности — задачи или сессии.
       firstAt: span.firstAt,
@@ -376,18 +400,40 @@ export function projectDetail(id: string, period: Period): ProjectDetail {
     if (session.isBillable === 1) entry.totals.push(value);
     byTask.set(session.taskId, entry);
   }
-  for (const { taskId, currency, amountMinor } of fixedTaskEarnings(from, to, [id])) {
+  let baseEarnedMinor = 0;
+  for (const { taskId, currency, amountMinor } of fixedEarnings(from, to, [id])) {
+    if (taskId === null) {
+      baseEarnedMinor += amountMinor;
+      totals.push({ currency, amountMinor });
+      continue;
+    }
     const entry = byTask.get(taskId) ?? emptyTotals();
     const value = { currency, amountMinor };
     entry.totals.push(value);
     totals.push(value);
     byTask.set(taskId, entry);
   }
+  const lifetime = totalsByProject(0, Date.now()).get(id);
+  const paidMinor =
+    db
+      .select({ value: sql<number>`sum(${payments.amountMinor})` })
+      .from(payments)
+      .where(and(eq(payments.projectId, id), eq(payments.currency, row.project.currency)))
+      .get()?.value ?? 0;
   const taskTags = tagsByTask(taskRows.map((row) => row.id));
 
   return {
     ...(row.project as ProjectRow),
     clientName: row.clientName,
+    hourlyMinor:
+      row.project.billingMode === 'fixed'
+        ? null
+        : hourlyRate(row.project, getSettings().defaultRateMinorPerHour).rateMinorPerHour,
+    earnedMinor:
+      lifetime?.totals.find((t) => t.currency === row.project.currency)?.amountMinor ?? 0,
+    paidMinor,
+    baseEarnedMinor,
+    totalMinutes: lifetime?.minutes ?? 0,
     tags: tagsByOwner('project', [id]).get(id) ?? [],
     minutes,
     totals: sumByCurrency(totals),
@@ -412,6 +458,19 @@ export function earningsByTask(projectId: string, period: Period): EarningSlice[
         ...total
       }))
     )
+    .concat(
+      detail.baseEarnedMinor
+        ? [
+            {
+              id: 'project-fee',
+              label: 'Стоимость проекта',
+              currency: detail.currency,
+              minutes: 0,
+              amountMinor: detail.baseEarnedMinor
+            }
+          ]
+        : []
+    )
     .sort((a, b) => b.minutes - a.minutes);
 }
 
@@ -419,7 +478,7 @@ export function earningsByTask(projectId: string, period: Period): EarningSlice[
 export function setProjectCompleted(id: string, completed: boolean): ProjectRow {
   const db = openDatabase();
   db.update(projects)
-    .set({ completedAt: completed ? Date.now() : null })
+    .set({ completedAt: completed ? sql`coalesce(${projects.completedAt},${Date.now()})` : null })
     .where(eq(projects.id, id))
     .run();
 

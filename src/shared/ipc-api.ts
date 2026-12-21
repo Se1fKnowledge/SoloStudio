@@ -79,6 +79,7 @@ export interface ProjectRow {
   rateMinorPerHour: number | null;
   fixedFeeMinor: number | null;
   budgetMinor: number | null;
+  plannedMinutes: number | null;
   startsOn: string | null;
   endsOn: string | null;
   isFavourite: number;
@@ -98,6 +99,7 @@ export interface TaskRow {
   isBillable: number;
   estimateMinutes: number | null;
   fixedPriceMinor: number | null;
+  includedInFee: number;
   completedAt: number | null;
   plannedFrom: string | null;
   plannedTo: string | null;
@@ -128,6 +130,7 @@ export interface ProjectInput {
   rate: string;
   fixedFee: string;
   budget: string;
+  plannedMinutes?: number | null;
   startsOn: string | null;
   endsOn: string | null;
 }
@@ -142,6 +145,7 @@ export interface TaskInput {
   isBillable: boolean;
   estimateMinutes: number | null;
   fixedPrice: string;
+  includedInFee?: boolean;
   plannedFrom: string | null;
   plannedTo: string | null;
 }
@@ -159,6 +163,11 @@ export interface TagRow extends TagInput {
 
 /** Проект для выбора: время можно учитывать и на проект целиком, без задачи. */
 export interface ProjectPickerRow {
+  billingMode: BillingMode;
+  currency: string;
+  fixedFeeMinor: number | null;
+  startsOn: string | null;
+  endsOn: string | null;
   id: string;
   name: string;
   clientId: string;
@@ -166,6 +175,7 @@ export interface ProjectPickerRow {
 }
 
 export interface TaskPickerRow {
+  payment: import('./project-billing').TaskPayment;
   id: string;
   rateMinorPerHour: number | null;
   title: string;
@@ -353,9 +363,10 @@ export interface ReportTotal {
   amountMinor: number;
 }
 
-/** Одна работа — учтённый отрезок времени. */
+/** Строка отчёта. У отдельного начисления нет привязки к отрезку. */
 export interface ReportWork {
-  sessionId: string;
+  charge?: 'task' | 'project';
+  sessionId: string | null;
   /** День начала, «ГГГГ-ММ-ДД». */
   day: string;
   startedAt: number;
@@ -522,6 +533,7 @@ export interface ClientDetail extends ClientRow {
 
 /** Строка списка проектов. */
 export interface ProjectCard extends ProjectRow {
+  earnedMinor: number;
   tags: TagRow[];
   clientName: string;
   minutes: number;
@@ -535,6 +547,11 @@ export interface ProjectCard extends ProjectRow {
 
 /** Карточка проекта вместе с задачами и итогами по каждой. */
 export interface ProjectDetail extends ProjectRow {
+  earnedMinor: number;
+  paidMinor: number;
+  totalMinutes: number;
+  baseEarnedMinor: number;
+  hourlyMinor: number | null;
   tags: TagRow[];
   clientName: string;
   minutes: number;
@@ -691,7 +708,12 @@ export interface SessionInput {
 }
 
 export type ResolvedRate =
-  | { source: 'fixed'; rateMinorPerHour: null; currency: string; isBillable: number }
+  | {
+      source: 'fixed' | 'included' | 'free';
+      rateMinorPerHour: null;
+      currency: string;
+      isBillable: number;
+    }
   | { source: 'project' | 'default' | 'none'; rateMinorPerHour: number | null; currency: string };
 
 export interface AppSettings {

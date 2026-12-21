@@ -70,12 +70,8 @@ export const clientTags = sqliteTable(
 /**
  * Проект.
  *
- * Способ расчёта (БТ1.4) задаётся полем `billingMode`, и режимы не
- * взаимоисключающие на уровне задач: в референсах Toggl «Fixed fee» стоит
- * рядом со ставкой, а в описании предметной области у фрилансера бывают и
- * почасовые работы, и фиксированные правки в одном заказе. Поэтому у проекта
- * есть и ставка, и фиксированная сумма, а у отдельной задачи может быть своя
- * фиксированная цена.
+ * Способ расчёта задаёт доступные способы оплаты задач. Только в смешанном
+ * проекте базовая сумма может сочетаться с почасовыми и разовыми доплатами.
  */
 export const projects = sqliteTable(
   'projects',
@@ -98,6 +94,7 @@ export const projects = sqliteTable(
     fixedFeeMinor: integer('fixed_fee_minor'),
     /** Согласованный бюджет — для полосы «Budget progress» на дашборде. */
     budgetMinor: integer('budget_minor'),
+    plannedMinutes: integer('planned_minutes'),
     startsOn: text('starts_on'),
     endsOn: text('ends_on'),
     isFavourite: integer('is_favourite').notNull().default(0),
@@ -159,6 +156,7 @@ export const tasks = sqliteTable(
     estimateMinutes: integer('estimate_minutes'),
     /** Фиксированная цена за задачу: «правка стоит 5 000» независимо от времени. */
     fixedPriceMinor: integer('fixed_price_minor'),
+    includedInFee: integer('included_in_fee').notNull().default(0),
     /** Последний переход в «Готово». У старых задач дата может быть неизвестна. */
     completedAt: integer('completed_at'),
     /**
@@ -436,4 +434,12 @@ export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
   updatedAt: integer('updated_at').notNull()
+});
+
+/** Уникальный источник фиксированного начисления в действующем отчёте. */
+export const reportCharges = sqliteTable('report_charges', {
+  chargeKey: text('charge_key').primaryKey(),
+  reportId: text('report_id')
+    .notNull()
+    .references(() => reports.id, { onDelete: 'cascade' })
 });

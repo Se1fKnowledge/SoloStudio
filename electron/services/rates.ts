@@ -1,3 +1,4 @@
+import { taskPayment } from '../../src/shared/project-billing';
 import { eq } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projects, tasks } from '../db/schema';
@@ -13,7 +14,7 @@ export function sessionPricing(
     rateMinorPerHour: rate.rateMinorPerHour,
     rateSource: rate.source,
     currency: rate.currency,
-    isBillable: rate.source === 'fixed' ? rate.isBillable : input.isBillable ? 1 : 0
+    isBillable: 'isBillable' in rate ? rate.isBillable : input.isBillable ? 1 : 0
   };
 }
 
@@ -45,6 +46,13 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
     if (!project) throw new Error('Проект не найден');
 
+    if (project.billingMode === 'fixed')
+      return {
+        source: 'included',
+        rateMinorPerHour: null,
+        currency: project.currency,
+        isBillable: 1
+      };
     return hourlyRate(project, appSettings.defaultRateMinorPerHour);
   }
 
@@ -65,9 +73,10 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
   const project = db.select().from(projects).where(eq(projects.id, task.projectId)).get();
   if (!project) throw new Error('Проект задачи не найден');
 
-  if (task.fixedPriceMinor !== null) {
+  const payment = taskPayment(project.billingMode, task);
+  if (payment !== 'hourly') {
     return {
-      source: 'fixed',
+      source: payment,
       rateMinorPerHour: null,
       currency: project.currency,
       isBillable: task.isBillable

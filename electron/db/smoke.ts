@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase, rawConnection } from '.';
+import { projectBillingChecks } from './project-billing.smoke';
 import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
 import { clientChecks } from './clients.smoke';
@@ -59,7 +60,14 @@ import {
 import { amountMinor } from '../../src/shared/money';
 import { WHOLE_SCOPE } from '../../src/shared/ipc-api';
 import { minutesFromMs, shouldAutoPauseOnIdle } from '../../src/shared/timer-math';
-import { addDays, currentZone, setTimeZone, dayKey, endOfDay, startOfDay } from '../../src/shared/dates';
+import {
+  addDays,
+  currentZone,
+  setTimeZone,
+  dayKey,
+  endOfDay,
+  startOfDay
+} from '../../src/shared/dates';
 import { sliceForDay } from '../../src/shared/grid';
 
 /**
@@ -119,7 +127,11 @@ interface SmokeReport {
  * считается дважды, по начислению и по деньгам. Если эти четыре числа
  * поедут, ошибка попадёт прямо в счёт клиенту.
  */
-function financeChecks(projectId: string, clientId: string, taskId: string): Record<string, unknown> {
+function financeChecks(
+  projectId: string,
+  clientId: string,
+  taskId: string
+): Record<string, unknown> {
   const result: Record<string, unknown> = { ok: false };
   const today = dayKey(Date.now());
 
@@ -375,7 +387,8 @@ async function reportChecks(projectId: string, taskId: string): Promise<Record<s
     doubleIssueBlocked
   };
   const issueOk =
-    frozenZone && issued.number === 1 &&
+    frozenZone &&
+    issued.number === 1 &&
     frozen.length === works.length &&
     frozen.every((row) => row.state === 'invoiced') &&
     editBlocked &&
@@ -509,26 +522,32 @@ function backupChecks(): Record<string, unknown> {
   };
 
   writeFileSync(join(dir, 'not-json.json'), 'просто текст', 'utf8');
-  const oldPlan = readBackup(
-    variant('old-plan.json', (copy) => {
-      copy.schema -= 1;
-      for (const row of copy.tables.tasks ?? []) delete row.plan_order;
-    })
-  ).backup.tables.tasks ?? [];
+  const oldPlan =
+    readBackup(
+      variant('old-plan.json', (copy) => {
+        copy.schema -= 1;
+        for (const row of copy.tables.tasks ?? []) delete row.plan_order;
+      })
+    ).backup.tables.tasks ?? [];
   const previousOrder = [...oldPlan].sort(
-    (a, b) => Number(a.board_order) - Number(b.board_order) || Number(a.created_at) - Number(b.created_at)
+    (a, b) =>
+      Number(a.board_order) - Number(b.board_order) || Number(a.created_at) - Number(b.created_at)
   );
   const oldPlanKept = oldPlan.length === 4 && previousOrder.every((row, i) => row.plan_order === i);
   const rejections = {
     notJson: rejected(join(dir, 'not-json.json')),
-    contacts: rejected(variant('contacts.json', (copy) => {
-      const client = copy.tables.clients?.[0];
-      if (client) client.contacts_json = '[{"value":"no type"}]';
-    })),
-    links: rejected(variant('links.json', (copy) => {
-      const client = copy.tables.clients?.[0];
-      if (client) client.resources_json = 'broken';
-    })),
+    contacts: rejected(
+      variant('contacts.json', (copy) => {
+        const client = copy.tables.clients?.[0];
+        if (client) client.contacts_json = '[{"value":"no type"}]';
+      })
+    ),
+    links: rejected(
+      variant('links.json', (copy) => {
+        const client = copy.tables.clients?.[0];
+        if (client) client.resources_json = 'broken';
+      })
+    ),
     future: rejected(variant('future.json', (copy) => (copy.schema += 1))),
     unknownTable: rejected(variant('table.json', (copy) => (copy.tables['чужая'] = []))),
     unknownColumn: rejected(
@@ -559,9 +578,7 @@ function backupChecks(): Record<string, unknown> {
   // а остальное совпадает строка в строку.
   saveTag('session', null, { name: 'после копии', colour: '#8b96ff', outlined: false });
   const { snapshot } = importBackup(readBackup(path).backup);
-  const tagGone = !rawConnection()
-    .prepare("SELECT 1 FROM tags WHERE name = 'после копии'")
-    .get();
+  const tagGone = !rawConnection().prepare("SELECT 1 FROM tags WHERE name = 'после копии'").get();
   const restored = buildBackup().tables;
   const same = Object.entries(original.tables).every(
     ([table, rows]) => JSON.stringify(restored[table]) === JSON.stringify(rows)
@@ -732,7 +749,9 @@ export async function runCatalogSmokeTest(
         avatar:
           'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
         links: 'https://example.com/repo\nhttps://example.com/макеты',
-        tagIds: [saveTag('client', null, { name: 'постоянный', colour: '#8b96ff', outlined: false }).id]
+        tagIds: [
+          saveTag('client', null, { name: 'постоянный', colour: '#8b96ff', outlined: false }).id
+        ]
       });
       const project = catalog.createProject({
         clientId: client.id,
@@ -800,7 +819,9 @@ export async function runCatalogSmokeTest(
       // «Третью» поднимаем в начало колонки, «Первую» уводим в работу.
       moveTask(third.id, 'todo', 0);
       moveTask(first.id, 'doing', 0);
-      setTaskTags(second.id, [saveTag('task', null, { name: 'срочное', colour: '#8b96ff', outlined: false }).id]);
+      setTaskTags(second.id, [
+        saveTag('task', null, { name: 'срочное', colour: '#8b96ff', outlined: false }).id
+      ]);
 
       report.clientId = client.id;
       report.projectId = project.id;
@@ -1085,7 +1106,11 @@ function editingChecks(sessionId: string, projectId: string | null): Record<stri
   const result: Record<string, unknown> = { ok: false };
 
   const first = saveTag('session', null, { name: 'созвон', colour: '#8b96ff', outlined: false });
-  const second = saveTag('session', null, { name: '  Созвон ', colour: '#8b96ff', outlined: false });
+  const second = saveTag('session', null, {
+    name: '  Созвон ',
+    colour: '#8b96ff',
+    outlined: false
+  });
   result.sameTagReused = first.id === second.id;
 
   const other = saveTag('session', null, { name: 'правки', colour: '#8b96ff', outlined: false });
@@ -1332,10 +1357,17 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       const stillOpen = timer.getActiveSession() !== null;
 
       const edited = updateSession(closed.id, {
-        taskId: closed.taskId, projectId: closed.projectId, startedAt: closed.startedAt, endedAt,
-        isBillable: true, note: 'Уточнили описание после паузы', amount: '', tagIds: []
+        taskId: closed.taskId,
+        projectId: closed.projectId,
+        startedAt: closed.startedAt,
+        endedAt,
+        isBillable: true,
+        note: 'Уточнили описание после паузы',
+        amount: '',
+        tagIds: []
       });
-      report.pausePreserved = edited.minutes === closed.minutes && edited.amountMinor === closed.amountMinor;
+      report.pausePreserved =
+        edited.minutes === closed.minutes && edited.amountMinor === closed.amountMinor;
       report.minutes = closed.minutes;
       report.expectedMinutes = expectedMinutes;
       report.amountMinor = closed.amountMinor;
@@ -1414,7 +1446,8 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       report.editing = editable;
 
       report.ok =
-        report.pausePreserved === true && editable.ok &&
+        report.pausePreserved === true &&
+        editable.ok &&
         crossingOk &&
         found.pausedMs >= IDLE_MS &&
         closed.minutes === expectedMinutes &&
@@ -1700,6 +1733,11 @@ export async function runRendererSmokeTest(
           await enterTitle('Студия «Север»');
           await save();
           await wait(() => modal()?.querySelector('select')?.value, 'новый клиент выбран');
+          const setChoice=async(label,value)=>{
+            const element=await wait(()=>modal()?.querySelector('[aria-label="'+label+'"]'),label);
+            element.value=value; element.dispatchEvent(new Event('change',{bubbles:true}));await sleep();
+          };
+          await setChoice('Способ расчёта','mixed');
           await save();
           await wait(() => modal()?.querySelector('select')?.value, 'новый проект выбран');
           await click('Новый тег', modal());
@@ -1714,7 +1752,7 @@ export async function runRendererSmokeTest(
             await enterTitle(title);
             await wait(() => !modal()?.querySelector('select[required]') || modal().querySelector('select[required]').value, 'выбор проекта');
             if (fixedPrice) {
-              modal().querySelector('details summary').click();
+              await setChoice('Оплата задачи','fixed');
               enter(modal().querySelector('input[inputmode="decimal"]'), fixedPrice);
               await sleep();
             }
@@ -1777,8 +1815,8 @@ export async function runRendererSmokeTest(
       report.navigation = await navigationChecks(window);
       report.timerSetup = await timerPlanChecks(window);
       report.demo = await checkDemoLaunch(window);
+      report.projectBilling = projectBillingChecks();
     }
-
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась
     // или что блоки легли мимо делений. Делается по требованию, ключом
@@ -1886,8 +1924,7 @@ export function runDbSmokeTest(reportPath: string): boolean {
       .run('better-sqlite3 работает в собранном приложении');
 
     const row = sqlite.prepare('select id, note from probe').get() as
-      | { id: number; note: string }
-      | undefined;
+      { id: number; note: string } | undefined;
 
     // Проверяем и Drizzle: важно, что ORM грузится и выполняет запрос через
     // тот же дескриптор соединения, а не только что модуль импортировался.

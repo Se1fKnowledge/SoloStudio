@@ -1,6 +1,15 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { clients, projects, tasks } from '../db/schema';
+import { taskPayment } from '../../src/shared/project-billing';
+import {
+  clients,
+  projects,
+  tasks,
+  reportCharges,
+  workSessions,
+  payments,
+  reports
+} from '../db/schema';
 import { newId } from './ids';
 import { replaceTags } from './tags';
 import { hourlyRate } from './rates';
@@ -175,19 +184,32 @@ function getProject(id: string): ProjectRow {
 }
 
 /** Общая часть создания и изменения: разбор сумм и дат. */
+function positive(raw: string, currency: string) {
+  const value = parseMinor(raw.trim(), currency);
+  if (value !== null && value <= 0) throw new Error('Сумма должна быть больше нуля');
+  return value;
+}
 function projectFields(input: ProjectInput) {
   if (input.startsOn && input.endsOn && input.startsOn > input.endsOn) {
     throw new Error('Срок проекта раньше даты начала');
   }
   const currencyCode = input.currency.trim() || 'RUB';
+  const fixed = input.billingMode === 'fixed';
+  const fixedFeeMinor =
+    input.billingMode === 'hourly' ? null : positive(input.fixedFee, currencyCode);
+  if (fixed && !fixedFeeMinor) throw new Error('Укажите стоимость проекта');
+  const plannedMinutes = fixed ? (input.plannedMinutes ?? null) : null;
+  if (plannedMinutes !== null && (!Number.isSafeInteger(plannedMinutes) || plannedMinutes <= 0))
+    throw new Error('Укажите плановое время в часах');
   return {
     name: requireText(input.name, 'название проекта'),
     note: input.note.trim(),
     currency: currencyCode,
     billingMode: input.billingMode,
-    rateMinorPerHour: parseMinor(input.rate, currencyCode),
-    fixedFeeMinor: parseMinor(input.fixedFee, currencyCode),
-    budgetMinor: parseMinor(input.budget, currencyCode),
+    rateMinorPerHour: fixed ? null : positive(input.rate, currencyCode),
+    fixedFeeMinor,
+    plannedMinutes,
+    budgetMinor: fixed ? null : positive(input.budget, currencyCode),
     startsOn: normaliseDate(input.startsOn),
     endsOn: normaliseDate(input.endsOn)
   };
@@ -217,7 +239,26 @@ export function createProject(input: ProjectInput): ProjectRow {
 export function updateProject(id: string, input: ProjectInput): ProjectRow {
   const db = openDatabase();
   db.transaction((tx) => {
-    tx.update(projects).set(projectFields(input)).where(eq(projects.id, id)).run();
+    const previous = getProject(id);
+    const next = projectFields(input);
+    if (
+      (next.billingMode !== previous.billingMode || next.currency !== previous.currency) &&
+      (previous.completedAt !== null ||
+        [tasks, workSessions, payments, reports].some((table) =>
+          tx.select({ id: table.id }).from(table).where(eq(table.projectId, id)).limit(1).get()
+        ))
+    )
+      throw new Error('Способ оплаты и валюту можно менять до добавления задач, работы и платежей');
+    if (
+      next.fixedFeeMinor !== previous.fixedFeeMinor &&
+      tx
+        .select()
+        .from(reportCharges)
+        .where(eq(reportCharges.chargeKey, 'project:' + id))
+        .get()
+    )
+      throw new Error('Стоимость уже включена в отчёт. Сначала отзовите его.');
+    tx.update(projects).set(next).where(eq(projects.id, id)).run();
     replaceTags(tx, 'project', id, input.tagIds);
   });
   return getProject(id);
@@ -257,7 +298,23 @@ export function taskStatusFields(status: TaskStatus, previous?: TaskRow) {
   return { status, completedAt: previous?.status === 'done' ? previous.completedAt : Date.now() };
 }
 
-function taskFields(input: TaskInput, currencyCode: string, previous?: TaskRow) {
+function taskFields(input: TaskInput, project: ProjectRow, previous?: TaskRow) {
+  const includedInFee =
+    project.billingMode === 'fixed' || (project.billingMode === 'mixed' && !!input.includedInFee);
+  const fixedPriceMinor =
+    input.isBillable && !includedInFee && project.billingMode === 'mixed'
+      ? positive(input.fixedPrice, project.currency)
+      : null;
+  if (
+    previous &&
+    previous.fixedPriceMinor !== fixedPriceMinor &&
+    openDatabase()
+      .select()
+      .from(reportCharges)
+      .where(eq(reportCharges.chargeKey, 'task:' + previous.id))
+      .get()
+  )
+    throw new Error('Стоимость задачи уже включена в отчёт. Сначала отзовите его.');
   if (Boolean(input.plannedFrom) !== Boolean(input.plannedTo))
     throw new Error('Укажите обе даты плана или оставьте обе пустыми');
   if (input.plannedFrom && input.plannedTo && input.plannedFrom > input.plannedTo) {
@@ -273,7 +330,8 @@ function taskFields(input: TaskInput, currencyCode: string, previous?: TaskRow) 
       input.estimateMinutes === null || Number.isNaN(input.estimateMinutes)
         ? null
         : Math.max(0, Math.trunc(input.estimateMinutes)),
-    fixedPriceMinor: parseMinor(input.fixedPrice.trim(), currencyCode),
+    includedInFee: includedInFee ? 1 : 0,
+    fixedPriceMinor,
     plannedFrom: normaliseDate(input.plannedFrom),
     plannedTo: normaliseDate(input.plannedTo)
   };
@@ -295,7 +353,7 @@ export function createTask(input: TaskInput): TaskRow {
   const row = {
     id: newId('tsk'),
     projectId: input.projectId,
-    ...taskFields(input, project.currency),
+    ...taskFields(input, project),
     boardOrder,
     planOrder,
     createdAt: Date.now(),
@@ -315,7 +373,7 @@ export function updateTask(id: string, input: TaskInput): TaskRow {
   if (previous.projectId !== project.id) throw new Error('У задачи другой проект');
   db.transaction((tx) => {
     tx.update(tasks)
-      .set(taskFields(input, project.currency, previous))
+      .set(taskFields(input, project, previous))
       .where(eq(tasks.id, id))
       .run();
     replaceTags(tx, 'task', id, input.tagIds);
@@ -357,6 +415,11 @@ export function listAllProjects(): ProjectPickerRow[] {
       id: projects.id,
       name: projects.name,
       clientId: projects.clientId,
+      billingMode: projects.billingMode,
+      currency: projects.currency,
+      fixedFeeMinor: projects.fixedFeeMinor,
+      startsOn: projects.startsOn,
+      endsOn: projects.endsOn,
       clientName: clients.name
     })
     .from(projects)
@@ -374,6 +437,8 @@ export function listAllTasks(): TaskPickerRow[] {
       id: tasks.id,
       title: tasks.title,
       fixedPriceMinor: tasks.fixedPriceMinor,
+      billingMode: projects.billingMode,
+      includedInFee: tasks.includedInFee,
       rateMinorPerHour: projects.rateMinorPerHour,
       currency: projects.currency,
       isBillable: tasks.isBillable,
@@ -387,11 +452,13 @@ export function listAllTasks(): TaskPickerRow[] {
     .where(and(isNull(tasks.archivedAt), isNull(projects.archivedAt), isNull(clients.archivedAt)))
     .orderBy(asc(clients.name), asc(projects.name), asc(tasks.title))
     .all()
-    .map((row) => ({
-      ...row,
-      rateMinorPerHour:
-        row.fixedPriceMinor === null
-          ? hourlyRate(row, defaultRateMinorPerHour).rateMinorPerHour
-          : null
-    }));
+    .map((row) => {
+      const payment = taskPayment(row.billingMode, row);
+      return {
+        ...row,
+        payment,
+        rateMinorPerHour:
+          payment === 'hourly' ? hourlyRate(row, defaultRateMinorPerHour).rateMinorPerHour : null
+      };
+    });
 }

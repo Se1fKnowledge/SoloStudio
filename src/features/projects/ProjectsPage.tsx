@@ -4,6 +4,12 @@ import { PeriodToolbar } from '@shared/ui/PeriodToolbar';
 import { PERIOD_PRESET_RU } from '@shared/periods';
 import { AddRow, BackButton, EditButton } from '@shared/ui/Navigation';
 import { api } from '@/api';
+import {
+  budgetLevel,
+  projectDeadline,
+  taskPayment,
+  taskPaymentNames
+} from '@shared/project-billing';
 import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { dayKey, humanDay } from '@shared/dates';
@@ -176,6 +182,7 @@ export function ProjectsPage(): ReactElement {
                 <span className="block text-[11px] text-ink-3">
                   Задач: {card.tasksCount} · {BILLING_MODE_RU[card.billingMode]}
                 </span>
+                <ProjectAlerts project={card} />
               </span>
               <span className="truncate text-sm text-ink-2">{card.clientName}</span>
               <span className={`text-xs ${card.isBillable ? 'text-ok' : 'text-ink-3'}`}>
@@ -334,9 +341,11 @@ function ProjectCardView({
           >
             {detail.completedAt === null ? 'завершить' : 'вернуть в работу'}
           </button>
-          <button className={smallButton} onClick={() => setRateForm(true)}>
-            сменить тариф
-          </button>
+          {detail.billingMode !== 'fixed' && (
+            <button className={smallButton} onClick={() => setRateForm(true)}>
+              сменить тариф
+            </button>
+          )}
         </div>
       </div>
 
@@ -367,15 +376,23 @@ function ProjectCardView({
               <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
                 <dt className="text-ink-3">Расчёт</dt>
                 <dd>{BILLING_MODE_RU[detail.billingMode]}</dd>
-                <dt className="text-ink-3">Ставка</dt>
-                <dd>
-                  {detail.rateMinorPerHour === null
-                    ? '—'
-                    : `${formatMinor(detail.rateMinorPerHour, detail.currency)}/ч`}
-                </dd>
+                {detail.billingMode !== 'fixed' && (
+                  <>
+                    <dt className="text-ink-3">
+                      {detail.billingMode === 'mixed' ? 'Доп. час' : 'Ставка'}
+                    </dt>
+                    <dd>
+                      {detail.hourlyMinor === null
+                        ? '—'
+                        : `${formatMinor(detail.hourlyMinor, detail.currency)}/ч`}
+                    </dd>
+                  </>
+                )}
                 <dt className="text-ink-3">Сроки</dt>
                 <dd>
-                  {detail.startsOn ?? '—'} — {detail.endsOn ?? '—'}
+                  {detail.startsOn ? humanDay(detail.startsOn) : '…'} —{' '}
+                  {detail.endsOn ? humanDay(detail.endsOn) : '…'}
+                  <ProjectAlerts project={detail} deadlineOnly />
                 </dd>
                 <dt className="text-ink-3">За {PERIOD_PRESET_RU[control.preset]}</dt>
                 <dd className="font-mono">
@@ -385,8 +402,11 @@ function ProjectCardView({
             </div>
           </section>
 
+          <Contract detail={detail} />
           <TaskTable detail={detail} onOpen={setTaskForm} />
-          <RateHistory rows={history} currency={detail.currency} />
+          {detail.billingMode !== 'fixed' && (
+            <RateHistory rows={history} currency={detail.currency} />
+          )}
         </div>
       )}
 
@@ -446,23 +466,9 @@ function ProjectCardView({
             />
           </section>
 
-          <section className="rounded-app border border-line bg-surface p-4 lg:col-span-2">
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
-              Бюджет
-            </h2>
-            {detail.budgetMinor === null ? (
-              <p className="text-sm text-ink-3">
-                Бюджет не задан. Его можно указать в настройках проекта — тогда здесь появится
-                полоса «сколько израсходовано».
-              </p>
-            ) : (
-              <BudgetBar
-                spent={detail.totals.find((t) => t.currency === detail.currency)?.amountMinor ?? 0}
-                budget={detail.budgetMinor}
-                currency={detail.currency}
-              />
-            )}
-          </section>
+          <div className="lg:col-span-2">
+            <Contract detail={detail} />
+          </div>
         </div>
       )}
 
@@ -617,6 +623,9 @@ function TaskTable({
             <span className="min-w-0 text-sm">
               <span className="block truncate">
                 <TagDots tags={task.tags} /> {task.title}
+                <span className="block text-xs text-ink-3">
+                  {taskPaymentNames[taskPayment(detail.billingMode, task)]}
+                </span>
               </span>
               {task.fixedPriceMinor !== null && task.hasTimeCharges && (
                 <span className="block text-xs text-warn">
@@ -658,7 +667,8 @@ function BudgetBar({
   currency: string;
 }): ReactElement {
   const share = budget === 0 ? 0 : spent / budget;
-  const over = share > 1;
+  const over = share >= 1;
+  const level = budgetLevel(spent, budget);
 
   return (
     <div>
@@ -666,15 +676,127 @@ function BudgetBar({
         <span className="font-mono">{formatMinor(spent, currency)}</span>
         <span className="text-ink-3">из {formatMinor(budget, currency)}</span>
         <span className={`ml-auto ${over ? 'text-danger' : 'text-ink-3'}`}>
-          {Math.round(share * 100)}%
+          {Math.floor(share * 100)}%
+          {level === 100
+            ? share > 1
+              ? ' · превышен'
+              : ' · исчерпан'
+            : level
+              ? ` · достигнуто ${level}%`
+              : ''}
         </span>
       </div>
       <div className="h-2 overflow-hidden rounded bg-surface-2">
         <div
-          className={`h-full rounded ${over ? 'bg-danger' : 'bg-accent'}`}
+          className={`h-full rounded ${over ? 'bg-danger' : level ? 'bg-amber-500' : 'bg-accent'}`}
           style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }}
         />
       </div>
     </div>
   );
+}
+
+function ProjectAlerts({
+  project,
+  deadlineOnly = false
+}: {
+  project: ProjectCard | ProjectDetail;
+  deadlineOnly?: boolean;
+}) {
+  const today = useToday();
+  const level = budgetLevel(project.earnedMinor, project.budgetMinor ?? 0);
+  const deadline = projectDeadline(project.endsOn, today);
+  return (
+    <>
+      {project.completedAt === null && deadline && (
+        <span className={`block text-xs ${project.endsOn! < today ? 'text-danger' : 'text-ink-2'}`}>
+          {deadline}
+        </span>
+      )}
+      {!deadlineOnly && level > 0 && (
+        <span className="block text-xs text-danger">
+          {level === 100 ? 'Бюджет исчерпан' : `Достигнуто ${level}% бюджета`}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Contract({ detail: p }: { detail: ProjectDetail }) {
+  const money = (n: number) => formatMinor(n, p.currency);
+  const balance = p.earnedMinor - p.paidMinor;
+  const fee = p.fixedFeeMinor ?? 0;
+  const metrics = [
+    [
+      p.billingMode === 'hourly'
+        ? 'Ставка'
+        : p.billingMode === 'fixed'
+          ? 'По договору'
+          : 'Базовая цена',
+      p.billingMode === 'hourly'
+        ? p.hourlyMinor
+          ? money(p.hourlyMinor) + '/ч'
+          : 'Не задана'
+        : money(fee)
+    ],
+    ['Начислено', money(p.earnedMinor)],
+    ['Получено', money(p.paidMinor)],
+    [balance < 0 ? 'Аванс' : 'К получению', money(Math.abs(balance))]
+  ];
+  const efficiency = (minutes: number) => money(Math.round((fee * 60) / minutes)) + '/ч';
+  return (
+    <section
+      className="rounded-app border border-line bg-surface p-5"
+      aria-label="Расчёты за весь проект"
+    >
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-3">
+        За весь проект
+      </h2>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {metrics.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-ink-2">{label}</dt>
+            <dd className="mt-1 font-medium tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {fee > 0 && (
+        <p className="mt-3 text-xs text-ink-2">
+          {p.completedAt === null
+            ? 'Стоимость проекта начислится при завершении.'
+            : 'Стоимость проекта начислена при завершении.'}
+          {p.billingMode === 'mixed' && ' Дополнительные работы учитываются отдельно.'}
+        </p>
+      )}
+      {p.billingMode === 'fixed' && (
+        <div className="mt-2 flex flex-wrap gap-4 text-sm">
+          {p.plannedMinutes !== null && (
+            <span>
+              По плану {formatMinutes(p.plannedMinutes)} · {efficiency(p.plannedMinutes)}
+            </span>
+          )}
+          <span>
+            Затрачено {formatMinutes(p.totalMinutes)}
+            {p.totalMinutes > 0 && ' · ' + efficiency(p.totalMinutes) + ' по договору'}
+          </span>
+        </div>
+      )}
+      {p.budgetMinor !== null && p.billingMode !== 'fixed' && (
+        <div className="mt-4">
+          <BudgetBar spent={p.earnedMinor} budget={p.budgetMinor} currency={p.currency} />
+          <p className="mt-2 text-xs text-ink-2">
+            {balanceLabel(p.budgetMinor - p.earnedMinor)}
+            {p.hourlyMinor && p.budgetMinor > p.earnedMinor
+              ? ' · ' +
+                formatMinutes(Math.floor(((p.budgetMinor - p.earnedMinor) * 60) / p.hourlyMinor)) +
+                ' по текущей ставке'
+              : ''}
+          </p>
+        </div>
+      )}
+    </section>
+  );
+  function balanceLabel(rest: number) {
+    return rest < 0 ? 'Сверх бюджета ' + money(-rest) : 'Остаток бюджета ' + money(rest);
+  }
 }

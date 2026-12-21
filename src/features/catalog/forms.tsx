@@ -10,6 +10,12 @@ import {
   primaryButton,
   ghostButton
 } from '@shared/ui/Field';
+import {
+  outsideProject,
+  taskPayment,
+  taskPaymentNames,
+  type TaskPayment
+} from '@shared/project-billing';
 import { toInputValue } from '@shared/money';
 import {
   BILLING_MODES,
@@ -254,6 +260,9 @@ export function ProjectForm({
   const [billingMode, setBillingMode] = useState<BillingMode>(initial?.billingMode ?? 'hourly');
   const [rate, setRate] = useState(toInputValue(initial?.rateMinorPerHour, currency));
   const [fixedFee, setFixedFee] = useState(toInputValue(initial?.fixedFeeMinor, currency));
+  const [hours, setHours] = useState(
+    initial?.plannedMinutes ? String(initial.plannedMinutes / 60) : ''
+  );
   const [budget, setBudget] = useState(toInputValue(initial?.budgetMinor, currency));
   const [startsOn, setStartsOn] = useState(initial?.startsOn ?? '');
   const [endsOn, setEndsOn] = useState(initial?.endsOn ?? '');
@@ -276,6 +285,7 @@ export function ProjectForm({
                 rate,
                 fixedFee,
                 budget,
+                plannedMinutes: hours ? Math.round(Number(hours.replace(',', '.')) * 60) : null,
                 startsOn: startsOn || null,
                 endsOn: endsOn || null
               }),
@@ -340,6 +350,7 @@ export function ProjectForm({
           <Field label="Способ расчёта">
             <select
               className={inputClass}
+              aria-label="Способ расчёта"
               value={billingMode}
               onChange={(e) => setBillingMode(e.target.value as BillingMode)}
             >
@@ -352,26 +363,61 @@ export function ProjectForm({
           </Field>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Ставка за час" hint="пусто — не задана">
-            <input className={inputClass} value={rate} onChange={(e) => setRate(e.target.value)} />
-          </Field>
-          <Field label="Фиксированная сумма" hint="за проект целиком">
-            <input
-              className={inputClass}
-              value={fixedFee}
-              onChange={(e) => setFixedFee(e.target.value)}
-            />
-          </Field>
+        <div className="grid grid-cols-2 gap-x-3">
+          {billingMode !== 'hourly' && (
+            <Field
+              label={billingMode === 'mixed' ? 'Базовая стоимость' : 'Стоимость проекта'}
+              hint="При завершении проекта"
+            >
+              <input
+                inputMode="decimal"
+                required={billingMode === 'fixed'}
+                className={inputClass}
+                value={fixedFee}
+                onChange={(e) => setFixedFee(e.target.value)}
+              />
+            </Field>
+          )}
+          {billingMode === 'fixed' ? (
+            <Field label="План работы, ч" hint="Необязательно">
+              <input
+                className={inputClass}
+                inputMode="decimal"
+                value={hours}
+                onChange={(e) => setHours(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <>
+              <Field
+                label={billingMode === 'mixed' ? 'Ставка за доп. час' : 'Ставка за час'}
+                hint="Если пусто, из настроек"
+              >
+                <input
+                  inputMode="decimal"
+                  className={inputClass}
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                />
+              </Field>
+              <Field label="Предел бюджета" hint="Общий, без остановки работ">
+                <input
+                  inputMode="decimal"
+                  className={inputClass}
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
         </div>
-
-        <Field label="Бюджет" hint="согласованный с заказчиком предел">
-          <input
-            className={inputClass}
-            value={budget}
-            onChange={(e) => setBudget(e.target.value)}
-          />
-        </Field>
+        {billingMode !== 'hourly' && (
+          <p className="mb-3 text-xs text-ink-2">
+            {billingMode === 'fixed'
+              ? 'Часы по всем задачам входят в стоимость проекта.'
+              : 'Укажите для каждой задачи, входит ли она в базовую стоимость. Время без задачи оплачивается по ставке.'}
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Начало">
@@ -466,7 +512,7 @@ export function TaskForm({
   });
   const chooseProject = initial === null && allowProjectChoice;
   useEffect(() => {
-    if (!chooseProject || newProject) return;
+    if (newProject) return;
     let active = true;
     void api()
       .projects.listAll()
@@ -484,14 +530,30 @@ export function TaskForm({
     return () => {
       active = false;
     };
-  }, [chooseProject, newProject]);
+  }, [newProject]);
   const saveTask = useCatalog((state) => state.saveTask);
   const busy = useCatalog((state) => state.busy);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [status, setStatus] = useState<TaskStatus>(initial?.status ?? defaultStatus);
   const [priority, setPriority] = useState<TaskPriority>(initial?.priority ?? 'normal');
-  const [isBillable, setIsBillable] = useState(initial === null ? true : initial.isBillable === 1);
+  const project = projects.find((row) => row.id === projectId);
+  const [selection, setSelection] = useState<TaskPayment | null>(null);
+  const mode = project?.billingMode ?? 'hourly';
+  const choices: TaskPayment[] =
+    mode === 'mixed'
+      ? ['included', 'hourly', 'fixed', 'free']
+      : mode === 'fixed'
+        ? ['included', 'free']
+        : ['hourly', 'free'];
+  const payment =
+    selection ??
+    (initial
+      ? taskPayment(mode, initial)
+      : mode === 'fixed' || (mode === 'mixed' && project?.fixedFeeMinor)
+        ? 'included'
+        : 'hourly');
+  const isBillable = payment !== 'free';
   const [estimate, setEstimate] = useState(
     initial?.estimateMinutes === null || initial?.estimateMinutes === undefined
       ? ''
@@ -520,7 +582,8 @@ export function TaskForm({
                   priority,
                   isBillable,
                   estimateMinutes: estimate.trim() === '' ? null : Number(estimate),
-                  fixedPrice,
+                  fixedPrice: payment === 'fixed' ? fixedPrice : '',
+                  includedInFee: payment === 'included',
                   plannedFrom: plannedFrom || null,
                   plannedTo: plannedTo || null
                 },
@@ -558,7 +621,11 @@ export function TaskForm({
                 required
                 value={projectId}
                 className={inputClass}
-                onChange={(e) => setProjectId(e.target.value)}
+                onChange={(e) => {
+                  setProjectId(e.target.value);
+                  setSelection(null);
+                  setFixedPrice('');
+                }}
               >
                 <option value="">
                   {projects.length ? 'Выберите проект' : 'Сначала создайте проект'}
@@ -613,8 +680,48 @@ export function TaskForm({
           </Field>
         </div>
 
+        {project && (
+          <div className="grid gap-x-3 sm:grid-cols-2">
+            <Field label="Оплата задачи">
+              <select
+                aria-label="Оплата задачи"
+                className={inputClass}
+                value={payment}
+                onChange={(event) => setSelection(event.target.value as TaskPayment)}
+              >
+                {choices.map((option) => (
+                  <option key={option} value={option}>
+                    {taskPaymentNames[option]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {payment === 'fixed' ? (
+              <Field
+                label={`Цена задачи, ${project.currency}`}
+                hint="Начисляется один раз в «Готово»"
+              >
+                <input
+                  required
+                  inputMode="decimal"
+                  className={inputClass}
+                  value={fixedPrice}
+                  onChange={(e) => setFixedPrice(e.target.value)}
+                />
+              </Field>
+            ) : (
+              <p className="self-center text-xs text-ink-2">
+                {payment === 'included'
+                  ? 'Время учитывается без доплаты.'
+                  : payment === 'free'
+                    ? 'Учитывается только время.'
+                    : 'Начисление за каждый оплачиваемый отрезок.'}
+              </p>
+            )}
+          </div>
+        )}
         <details className="task-details" open={initial !== null}>
-          <summary>Оценка, стоимость и даты плана</summary>
+          <summary>Оценка и даты плана</summary>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Оценка, минут">
               <input
@@ -623,17 +730,6 @@ export function TaskForm({
                 className={inputClass}
                 value={estimate}
                 onChange={(e) => setEstimate(e.target.value)}
-              />
-            </Field>
-            <Field
-              label="Фиксированная цена"
-              hint="Начисляется один раз в статусе «Готово». Для почасовой работы оставьте поле пустым."
-            >
-              <input
-                inputMode="decimal"
-                className={inputClass}
-                value={fixedPrice}
-                onChange={(e) => setFixedPrice(e.target.value)}
               />
             </Field>
           </div>
@@ -658,15 +754,11 @@ export function TaskForm({
             </Field>
           </div>
         </details>
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={isBillable}
-            onChange={(e) => setIsBillable(e.target.checked)}
-          />
-          Оплачиваемая работа
-        </label>
-
+        {project && outsideProject(project.startsOn, project.endsOn, plannedFrom, plannedTo) && (
+          <p className="mb-3 text-xs text-danger">
+            Даты задачи выходят за сроки проекта. Можно сохранить.
+          </p>
+        )}
         {tagIds !== undefined && (
           <TagPicker
             scope="task"
@@ -689,7 +781,7 @@ export function TaskForm({
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
-          <button type="submit" className={primaryButton} disabled={busy || tagPending}>
+          <button type="submit" className={primaryButton} disabled={busy || tagPending || !project}>
             Сохранить
           </button>
         </div>

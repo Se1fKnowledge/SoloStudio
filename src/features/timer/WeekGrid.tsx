@@ -567,9 +567,11 @@ function Block({
         <span className="block truncate text-ink-3">
           {formatMinutes(session.minutes)}
           {session.isBillable === 1 &&
-            (session.rateSource === 'fixed'
-              ? ' · фикс. цена за задачу'
-              : ` · ${formatMinor(session.amountMinor, session.currency)}`)}
+            (session.rateSource === 'included'
+              ? ' · в цене проекта'
+              : session.rateSource === 'fixed'
+                ? ' · фикс. цена за задачу'
+                : ` · ${formatMinor(session.amountMinor, session.currency)}`)}
           {session.isBillable === 0 && ' · не оплачивается'}
         </span>
       )}

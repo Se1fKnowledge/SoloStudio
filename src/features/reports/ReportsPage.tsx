@@ -128,7 +128,7 @@ export function ReportsPage(): ReactElement {
     const count = document.tasks.reduce((sum, task) => sum + task.works.length, 0);
     const confirmed = window.confirm(
       `Выдать отчёт клиенту?\n\n` +
-        `Вошедшие в него ${count} ${plural(count, 'отрезок', 'отрезка', 'отрезков')} времени станут ` +
+        `Вошедшие в него ${count} ${plural(count, 'строка', 'строки', 'строк')} станут ` +
         'неизменяемыми: их нельзя будет править, удалять и пересчитывать по новому тарифу, ' +
         'пока отчёт не отозван.'
     );
@@ -254,7 +254,7 @@ export function ReportsPage(): ReactElement {
                 {isDraft && document.excluded.count > 0 && (
                   <p className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink-2">
                     {document.excluded.count}{' '}
-                    {plural(document.excluded.count, 'отрезок', 'отрезка', 'отрезков')} (
+                    {plural(document.excluded.count, 'строка', 'строки', 'строк')} (
                     {formatMinutes(document.excluded.minutes)}) уже{' '}
                     {document.excluded.reportNumbers.length > 0
                       ? `выставлены в отчёте № ${document.excluded.reportNumbers.join(', ')}`

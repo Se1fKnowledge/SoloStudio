@@ -1,3 +1,4 @@
+import { lockedRate } from '../../src/shared/project-billing';
 import { and, asc, desc, eq, gte, isNotNull, lte } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projectRates, projects, tasks, workSessions } from '../db/schema';
@@ -39,7 +40,8 @@ function bounds(input: RateChangeInput): { from: number; to: number } {
   }
 
   if (input.scope === 'forward') {
-    if (!DATE.test(input.effectiveFrom)) throw new Error('Неверная дата, с которой действует тариф');
+    if (!DATE.test(input.effectiveFrom))
+      throw new Error('Неверная дата, с которой действует тариф');
     return { from: startOfDay(input.effectiveFrom), to: Number.MAX_SAFE_INTEGER };
   }
 
@@ -92,7 +94,7 @@ function affectedSessions(input: RateChangeInput): Affected {
       skippedManual += 1;
       continue;
     }
-    if (row.rateSource === 'fixed' || fixedPriceMinor !== null) {
+    if (lockedRate(row.rateSource) || fixedPriceMinor !== null) {
       skippedFixed += 1;
       continue;
     }
@@ -115,6 +117,7 @@ export function previewRateChange(input: RateChangeInput): RateChangePreview {
   const project = db.select().from(projects).where(eq(projects.id, input.projectId)).get();
   if (!project) throw new Error('Проект не найден');
 
+  if (project.billingMode === 'fixed') throw new Error('У проекта фиксированная стоимость');
   const rate = rateOf(input, project.currency);
   const affected = affectedSessions(input);
 

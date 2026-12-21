@@ -38,6 +38,8 @@ export function fixedTaskEarnings(from: number, to: number, projectIds: string[]
       and(
         projectIds === null ? undefined : inArray(tasks.projectId, projectIds),
         isNull(tasks.archivedAt),
+        ne(projects.billingMode, 'fixed'),
+        eq(tasks.includedInFee, 0),
         eq(tasks.isBillable, 1),
         eq(tasks.status, 'done'),
         isNotNull(tasks.fixedPriceMinor),
@@ -49,4 +51,31 @@ export function fixedTaskEarnings(from: number, to: number, projectIds: string[]
       )
     )
     .all();
+}
+
+/** Цена договора входит в начисления только по дате ручного завершения. */
+export function fixedEarnings(from: number, to: number, projectIds: string[] | null = null) {
+  const fees = openDatabase()
+    .select({
+      projectId: projects.id,
+      projectName: projects.name,
+      currency: projects.currency,
+      earnedAt: sql<number>`${projects.completedAt}`,
+      amountMinor: sql<number>`${projects.fixedFeeMinor}`
+    })
+    .from(projects)
+    .where(
+      and(
+        projectIds === null ? undefined : inArray(projects.id, projectIds),
+        ne(projects.billingMode, 'hourly'),
+        isNotNull(projects.fixedFeeMinor),
+        gte(projects.completedAt, from),
+        lte(projects.completedAt, to)
+      )
+    )
+    .all();
+  return [
+    ...fixedTaskEarnings(from, to, projectIds),
+    ...fees.map((row) => ({ ...row, taskId: null, taskTitle: 'Стоимость проекта' }))
+  ];
 }

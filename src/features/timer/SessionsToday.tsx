@@ -204,6 +204,8 @@ export function SessionsToday({ filter }: { filter: TimeFilter }): ReactElement 
               <div className="w-28 shrink-0 text-right font-mono text-sm">
                 {session.endedAt === null ? (
                   '—'
+                ) : session.rateSource === 'included' ? (
+                  <span className="font-sans text-xs text-ink-2">В цене проекта</span>
                 ) : session.rateSource === 'fixed' ? (
                   <span className="font-sans text-xs text-ink-2">
                     {session.isBillable ? 'Цена за задачу' : 'Без оплаты'}

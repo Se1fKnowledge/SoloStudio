@@ -113,9 +113,9 @@ export function reportHtml(document: ReportDocument): string {
               : `${escapeHtml(formatMinor(work.rateMinorPerHour, work.currency))}/ч`;
           return (
             '<tr class="work">' +
-            `<td class="nowrap">${escapeHtml(humanDay(work.day))}<div class="muted">${formatClock(work.startedAt, document.timeZone)}–${formatClock(work.endedAt, document.timeZone)}</div></td>` +
+            `<td class="nowrap">${escapeHtml(humanDay(work.day))}<div class="muted">${work.charge ? '' : formatClock(work.startedAt, document.timeZone) + '–' + formatClock(work.endedAt, document.timeZone)}</div></td>` +
             `<td>${note}${tags === '' ? '' : `<div>${tags}</div>`}</td>` +
-            `<td class="num">${escapeHtml(formatMinutes(work.minutes))}</td>` +
+            `<td class="num">${work.charge ? '—' : escapeHtml(formatMinutes(work.minutes))}</td>` +
             `<td class="num">${rate}</td>` +
             `<td class="num">${escapeHtml(formatMinor(work.amountMinor, work.currency))}</td>` +
             '</tr>'
@@ -289,11 +289,11 @@ export function reportCsv(document: ReportDocument): string {
         task.title,
         task.status === null ? '' : TASK_STATUS_RU[task.status],
         work.day.split('-').reverse().join('.'),
-        formatClock(work.startedAt, document.timeZone),
-        formatClock(work.endedAt, document.timeZone),
+        work.charge ? '' : formatClock(work.startedAt, document.timeZone),
+        work.charge ? '' : formatClock(work.endedAt, document.timeZone),
         work.note,
-        hoursText(work.minutes),
-        decimalHours(work.minutes),
+        work.charge ? '' : hoursText(work.minutes),
+        work.charge ? '' : decimalHours(work.minutes),
         work.rateMinorPerHour === null ? '' : plainAmount(work.rateMinorPerHour, work.currency),
         plainAmount(work.amountMinor, work.currency),
         work.currency,
@@ -340,7 +340,10 @@ export function reportXlsx(document: ReportDocument): Buffer {
     ]
   ];
   if (document.revokedAt !== null) {
-    rows.push([{ value: 'Отозван', style: muted }, fullDate(document.revokedAt, document.timeZone)]);
+    rows.push([
+      { value: 'Отозван', style: muted },
+      fullDate(document.revokedAt, document.timeZone)
+    ]);
   }
   rows.push([]);
 
@@ -353,11 +356,11 @@ export function reportXlsx(document: ReportDocument): Buffer {
         task.title,
         task.status === null ? '' : TASK_STATUS_RU[task.status],
         { value: excelDate(work.day), style: date },
-        { value: excelTime(work.startedAt, document.timeZone), style: time },
-        { value: excelTime(work.endedAt, document.timeZone), style: time },
+        work.charge ? '' : { value: excelTime(work.startedAt, document.timeZone), style: time },
+        work.charge ? '' : { value: excelTime(work.endedAt, document.timeZone), style: time },
         work.note,
-        { value: excelDuration(work.minutes), style: duration },
-        Math.round((work.minutes * 100) / 60) / 100,
+        work.charge ? '' : { value: excelDuration(work.minutes), style: duration },
+        work.charge ? '' : Math.round((work.minutes * 100) / 60) / 100,
         work.rateMinorPerHour === null
           ? null
           : { value: majorUnits(work.rateMinorPerHour, work.currency), style: money },

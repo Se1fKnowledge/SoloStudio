@@ -235,7 +235,8 @@ export function seedDemo(): void {
         currency,
         billingMode: mode,
         rate: mode === 'fixed' ? '' : String(rate),
-        fixedFee: mode === 'fixed' ? String(rate * 60) : '',
+        fixedFee: mode === 'fixed' ? String(rate * 60) : mode === 'mixed' ? String(rate * 12) : '',
+        plannedMinutes: mode === 'fixed' ? 60 * 60 : null,
         budget: String(rate * (mode === 'fixed' ? 60 : shop ? 32 : 55 + index * 10)),
         startsOn: day(from),
         endsOn: day(to),
@@ -271,7 +272,7 @@ export function seedDemo(): void {
         }
       }
 
-      let earned = 0;
+      let earned = closed ? (mode === 'fixed' ? 60 : mode === 'mixed' ? 12 : 0) * rate * 100 : 0;
       const cuts = closed
         ? Array.from({ length: 7 }, (_, i) => from + Math.floor((duration * i) / 6))
         : [from, Math.floor(from / 2), -15, -5, 3, 8, to + 1];
@@ -281,10 +282,9 @@ export function seedDemo(): void {
         const status =
           closed || step < 2 ? 'done' : step === 2 ? 'review' : step === 3 ? 'doing' : 'todo';
         const cart = shop && step === 2;
-        const fixed =
-          mode === 'fixed' ||
-          (mode === 'mixed' && (step === 2 || step === 5 || (step === 1 && !shop)));
-        const price = cart ? 5000 : rate * (mode === 'fixed' ? 10 : step + 5);
+        const included = mode === 'fixed' || (mode === 'mixed' && step === 0);
+        const fixed = mode === 'mixed' && (step === 2 || step === 5 || (step === 1 && !shop));
+        const price = cart ? 5000 : rate * (step + 5);
         const billable =
           fixed ||
           !(
@@ -305,6 +305,7 @@ export function seedDemo(): void {
             : `${title}. ${milestones[step]}\n\n${goal}\nКонтакт для согласования — ${studio.person}.`,
           estimateMinutes: cart ? 90 : 60 * (4 + ((clientIndex + step + index) % 9)),
           isBillable: billable,
+          includedInFee: included,
           fixedPrice: fixed ? String(price) : '',
           plannedFrom: unscheduled ? null : day(first),
           plannedTo: unscheduled ? null : day(plannedTo),
@@ -349,9 +350,13 @@ export function seedDemo(): void {
           const manual = (i + step + index) % 4 === 0;
           const pausedMs = !manual && minutes >= 105 ? 10 * 60000 : 0;
           const rateMinor = rateForDay(date);
-          const override = !fixed && billable && i === 5 && index === 0;
+          const override = !included && !fixed && billable && i === 5 && index === 0;
           const amount =
-            fixed || !billable ? 0 : override ? rate * 100 : amountMinor(minutes, rateMinor);
+            included || fixed || !billable
+              ? 0
+              : override
+                ? rate * 100
+                : amountMinor(minutes, rateMinor);
           const sessionId = newId('ses');
           db.insert(s.workSessions)
             .values({
@@ -371,8 +376,8 @@ export function seedDemo(): void {
                   ? 'Узкий экран и длинные названия товаров'
                   : 'Пустая корзина и пересчёт доставки'
                 : `${activities[i]} · ${title}${override ? ' · договорились о цене за встречу' : ''}`,
-              rateSource: fixed ? 'fixed' : 'project',
-              rateMinorPerHour: fixed ? null : rateMinor,
+              rateSource: !billable ? 'free' : included ? 'included' : fixed ? 'fixed' : 'project',
+              rateMinorPerHour: included || !billable || fixed ? null : rateMinor,
               currency,
               amountMinor: amount,
               isAmountOverridden: override ? 1 : 0,

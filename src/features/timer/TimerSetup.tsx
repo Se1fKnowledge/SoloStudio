@@ -179,7 +179,7 @@ export function TimerSetup({
         {task ? (
           <div className="flex items-center justify-between gap-3 text-xs text-ink-2">
             <span className="min-w-0 truncate">
-              {task.fixedPriceMinor !== null
+              {task.payment !== 'hourly'
                 ? 'В журнал попадёт только время'
                 : !paid
                   ? 'Без оплаты'
@@ -187,11 +187,13 @@ export function TimerSetup({
                     ? 'Ставка не задана'
                     : formatMinor(task.rateMinorPerHour, task.currency) + ' в час'}
             </span>
-            {task.fixedPriceMinor !== null ? (
+            {task.payment !== 'hourly' ? (
               <span className="shrink-0">
-                {task.isBillable
-                  ? formatMinor(task.fixedPriceMinor, task.currency) + ' за задачу'
-                  : 'Без оплаты'}
+                {task.payment === 'included'
+                  ? 'В цене проекта'
+                  : task.isBillable
+                    ? formatMinor(task.fixedPriceMinor, task.currency) + ' за задачу'
+                    : 'Без оплаты'}
               </span>
             ) : (
               <label className="flex shrink-0 items-center gap-2">

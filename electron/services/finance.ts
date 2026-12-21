@@ -14,9 +14,16 @@ import {
 import { openDatabase } from '../db';
 import { clients, expenses, payments, projects, tasks, workSessions } from '../db/schema';
 import { newId } from './ids';
-import { fixedTaskEarnings } from './fixed-earnings';
+import { fixedEarnings } from './fixed-earnings';
 import { parseMinor } from '../../src/shared/money';
-import { addDays, dayKey, endOfDay, formatClock, startOfDay, startOfWeek } from '../../src/shared/dates';
+import {
+  addDays,
+  dayKey,
+  endOfDay,
+  formatClock,
+  startOfDay,
+  startOfWeek
+} from '../../src/shared/dates';
 import type {
   ExpenseInput,
   ExpenseRow,
@@ -129,7 +136,7 @@ function earningsIn(range: FinanceRange, ids: string[] | null) {
     )
     .all();
 
-  for (const task of fixedTaskEarnings(span.from, span.to, ids)) {
+  for (const task of fixedEarnings(span.from, span.to, ids)) {
     sessions.push({ ...task, minutes: 0 });
   }
   return sessions;
@@ -325,7 +332,8 @@ export function incomeChart(
     };
     currencies.set(row.currency, draft);
 
-    const id = (byTask ? row.taskId : row.projectId) ?? '';
+    const id =
+      (byTask ? (row.taskId ?? (row.taskTitle ? 'project-fee' : null)) : row.projectId) ?? '';
     const label = byTask ? (row.taskTitle ?? 'без задачи') : (row.projectName ?? 'без проекта');
 
     const series = draft.series.get(id) ?? { id, label, amountMinor: 0, minutes: 0 };
