@@ -64,6 +64,13 @@
       "when": 1797791478898,
       "tag": "0008_tag_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797793991537,
+      "tag": "0009_timer_runs",
+      "breakpoints": true
     }
   ]
 }

@@ -16,9 +16,10 @@ export function Modal({
     const dialog = ref.current;
     if (!dialog) return;
     dialog.showModal();
-    dialog
-      .querySelector<HTMLElement>('input:not([type="hidden"]):not([type="file"]),textarea')
-      ?.focus();
+    const first =
+      dialog.querySelector<HTMLElement>('[data-initial-focus]') ??
+      dialog.querySelector<HTMLElement>('input:not([type="hidden"]):not([type="file"]),textarea');
+    first?.focus();
     return () => dialog.close();
   }, []);
   return (

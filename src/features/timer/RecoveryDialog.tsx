@@ -4,7 +4,8 @@ import { Modal } from '@shared/ui/Modal';
 import { Field, ghostButton, inputClass, plainButton, primaryButton } from '@shared/ui/Field';
 import { formatClock, fromLocalInput, toLocalInput } from '@shared/dates';
 import { formatElapsed, elapsedMs } from '@shared/timer-math';
-import type { SessionView } from '@shared/ipc-api';
+import { timerDisplay, workLimit } from '@shared/timer-plan';
+import type { SessionView, TimerRun } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
 
 /**
@@ -13,19 +14,19 @@ import { useTimer } from '../../store/timer';
  * Приложение закрылось, пока таймер шёл, — например, выключился компьютер.
  * Учтённое время не выбрасывается молча: пользователь выбирает, продолжить
  * отсчёт или закрыть отрезок. По умолчанию предлагается момент последней
- * отметки «сессия жива»: дальше него работа точно не шла.
+ * отметки «сессия жива».
  */
 export function RecoveryDialog(): ReactElement | null {
   const { timer } = useTimer();
   const active = timer?.active ?? null;
 
-  if (timer === null || !timer.recoveryPending || active === null) return null;
+  if (timer === null || !timer.recoveryPending || active === null || !timer.run) return null;
   // Поля формы заводятся из самой сессии, поэтому она передаётся внутрь: так
   // они заполняются ровно один раз, когда сессия уже известна.
-  return <RecoveryForm session={active} />;
+  return <RecoveryForm session={active} run={timer.run} />;
 }
 
-function RecoveryForm({ session }: { session: SessionView }): ReactElement {
+function RecoveryForm({ session, run }: { session: SessionView; run: TimerRun }): ReactElement {
   const { busy, error, resolveRecovery } = useTimer();
 
   // Часы здесь не нужны: последняя отметка живости — и есть последний момент,
@@ -39,7 +40,10 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
   } catch {
     // Поле даты очищено или время пропущено при переводе часов.
   }
-  const worked = elapsedMs({ ...session, endedAt: fallback, pausedAt: null }, fallback);
+  const worked = Math.min(elapsedMs(session, fallback), workLimit(run) ?? Infinity);
+  const { label, clock } = timerDisplay(session, run, fallback);
+  const automaticBreak =
+    run.breakEndsAt !== null && (run.plan.mode !== 'pomodoro' || run.plan.autoResume);
 
   return (
     <Modal title="Таймер остался запущенным">
@@ -49,7 +53,16 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
         Начало — {formatClock(session.startedAt)}, последняя отметка — {formatClock(fallback)}, это{' '}
         {formatElapsed(worked)}.
       </p>
-      <p className="mb-4 text-sm text-ink-3">Время не потеряно. Выберите, что с ним сделать.</p>
+      <p className="mb-4 text-sm text-ink-3">
+        {label} · {clock} на момент последней отметки.{' '}
+        {automaticBreak
+          ? 'После восстановления и окончания перерыва работа продолжится автоматически.'
+          : session.pausedAt !== null
+            ? 'Таймер был на паузе. Время паузы не учитывается.'
+            : run.plan.mode === 'unlimited'
+              ? 'Если продолжить, время с момента закрытия приложения войдёт в отрезок.'
+              : 'Если продолжить, время с момента последней отметки не учитывается.'}
+      </p>
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Дата окончания">
@@ -70,7 +83,7 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
         </Field>
       </div>
 
-      {(error || end === null || end < session.startedAt) && (
+      {(error || end === null || end <= session.startedAt) && (
         <p role="alert" className="text-danger">
           {error ?? 'Проверьте время окончания'}
         </p>
@@ -89,7 +102,7 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
         </button>
         <button
           className={plainButton}
-          disabled={busy || end === null || end < session.startedAt}
+          disabled={busy || end === null || end <= session.startedAt}
           onClick={() => void resolveRecovery('close', end)}
         >
           Закрыть отрезок
@@ -99,7 +112,11 @@ function RecoveryForm({ session }: { session: SessionView }): ReactElement {
           disabled={busy}
           onClick={() => void resolveRecovery('continue', null)}
         >
-          Продолжить отсчёт
+          {session.pausedAt === null
+            ? 'Продолжить отсчёт'
+            : automaticBreak
+              ? 'Восстановить таймер'
+              : 'Восстановить на паузе'}
         </button>
       </div>
     </Modal>

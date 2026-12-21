@@ -1,11 +1,12 @@
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
-import { projects, tasks, workSessions } from '../db/schema';
+import { clients, projects, tasks, timerRuns, workSessions } from '../db/schema';
 import { newId } from './ids';
 import { sessionPricing } from './rates';
 import { amountMinor } from '../../src/shared/money';
 import { elapsedMs, minutesFromMs } from '../../src/shared/timer-math';
-import type { SessionRow, StartTimerInput } from '../../src/shared/ipc-api';
+import { newTimerRun, timerPlanError, workLimit } from '../../src/shared/timer-plan';
+import type { SessionRow, StartTimerInput, TimerRun } from '../../src/shared/ipc-api';
 
 /**
  * Ядро таймера.
@@ -55,23 +56,41 @@ function getSession(id: string): SessionRow {
   return row as SessionRow;
 }
 
-export function startTimer(input: StartTimerInput): SessionRow {
-  const db = openDatabase();
-  const now = Date.now();
+/** До появления режимов все таймеры были без ограничения. */
+export function getTimerRun(active: SessionRow): TimerRun {
+  const saved = openDatabase()
+    .select()
+    .from(timerRuns)
+    .where(eq(timerRuns.sessionId, active.id))
+    .get();
+  return saved ?? newTimerRun({ mode: 'unlimited' });
+}
 
-  // Задачу и ставку разрешаем до транзакции: обращения к другим таблицам
-  // внутри неё удлинили бы блокировку без пользы.
-  let projectId: string | null = null;
-  if (input.taskId !== null) {
-    const task = db.select().from(tasks).where(eq(tasks.id, input.taskId)).get();
-    if (!task) throw new Error('Задача не найдена');
-    projectId = task.projectId;
-  } else if (input.projectId !== null) {
-    // Время можно засекать на проект целиком, без задачи (БТ2.7).
-    const project = db.select().from(projects).where(eq(projects.id, input.projectId)).get();
-    if (!project) throw new Error('Проект не найден');
-    projectId = project.id;
-  }
+export function startTimer(input: StartTimerInput): SessionRow {
+  if (input?.confirmed !== true) throw new Error('Подтвердите задачу и настройки таймера');
+  if (!input.taskId || typeof input.taskId !== 'string') throw new Error('Выберите задачу');
+  const error = timerPlanError(input.plan);
+  if (error) throw new Error(error);
+  if (typeof input.note !== 'string' || typeof input.isBillable !== 'boolean')
+    throw new Error('Проверьте параметры работы');
+  const db = openDatabase();
+  const task = db
+    .select({ projectId: tasks.projectId })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(clients, eq(projects.clientId, clients.id))
+    .where(
+      and(
+        eq(tasks.id, input.taskId),
+        isNull(tasks.archivedAt),
+        isNull(projects.archivedAt),
+        isNull(clients.archivedAt)
+      )
+    )
+    .get();
+  if (!task) throw new Error('Задача недоступна. Выберите другую задачу.');
+  const projectId = task.projectId;
+  const now = Date.now();
 
   const row = {
     id: newId('ses'),
@@ -84,7 +103,7 @@ export function startTimer(input: StartTimerInput): SessionRow {
     pausedMs: 0,
     autoPauseReason: null,
     lastHeartbeatAt: now,
-    ...sessionPricing(input),
+    ...sessionPricing({ ...input, projectId }),
     note: input.note.trim(),
     amountMinor: 0,
     isAmountOverridden: 0,
@@ -105,67 +124,112 @@ export function startTimer(input: StartTimerInput): SessionRow {
       );
     }
     tx.insert(workSessions).values(row).run();
+    tx.insert(timerRuns)
+      .values({ sessionId: row.id, ...newTimerRun(input.plan) })
+      .run();
   });
 
   return row as SessionRow;
 }
 
-export function pauseTimer(reason: 'manual' | 'idle' | 'break' = 'manual', at?: number): SessionRow {
+export function pauseTimer(
+  reason: 'manual' | 'idle' | 'break' = 'manual',
+  at?: number,
+  breakMinutes?: number
+): SessionRow {
   const db = openDatabase();
   const active = requireActive();
   if (active.pausedAt !== null) return active;
 
-  // Для простоя момент паузы отодвигается назад на длительность бездействия:
-  // время, проведённое вне компьютера, не должно попасть в счёт (БТ2.6).
-  const pausedAt = Math.max(active.startedAt, Math.min(at ?? Date.now(), Date.now()));
-
-  db.update(workSessions)
-    .set({
-      pausedAt,
-      autoPauseReason: reason === 'manual' ? null : reason,
-      lastHeartbeatAt: Date.now()
-    })
-    .where(eq(workSessions.id, active.id))
-    .run();
-
+  const run = getTimerRun(active);
+  const now = Date.now();
+  const earliest =
+    reason === 'break' && run.plan.mode === 'pomodoro'
+      ? active.startedAt
+      : (run.resumedAt ?? active.startedAt);
+  const pausedAt = Math.max(earliest, Math.min(at ?? now, now));
+  db.transaction((tx) => {
+    tx.update(workSessions)
+      .set({
+        pausedAt,
+        autoPauseReason: reason === 'manual' ? null : reason,
+        lastHeartbeatAt: now
+      })
+      .where(eq(workSessions.id, active.id))
+      .run();
+    if (reason === 'break') {
+      if (!breakMinutes || breakMinutes <= 0) throw new Error('Укажите длительность перерыва');
+      const change = {
+        completed: run.completed + 1,
+        lastBreakMs: elapsedMs(active, pausedAt),
+        breakEndsAt: pausedAt + breakMinutes * 60_000
+      };
+      tx.insert(timerRuns)
+        .values({ sessionId: active.id, ...run, ...change })
+        .onConflictDoUpdate({ target: timerRuns.sessionId, set: change })
+        .run();
+    }
+  });
   return getSession(active.id);
+}
+
+/** Конец отдыха сам по себе не запускает следующий фокус. */
+export function waitForResume(id: string): void {
+  openDatabase()
+    .update(timerRuns)
+    .set({ breakEndsAt: null })
+    .where(eq(timerRuns.sessionId, id))
+    .run();
 }
 
 export function resumeTimer(): SessionRow {
   const db = openDatabase();
   const active = requireActive();
-  if (active.pausedAt === null) return active;
-
+  const pausedAt = active.pausedAt;
+  if (pausedAt === null) return active;
   const now = Date.now();
-  db.update(workSessions)
-    .set({
-      pausedMs: active.pausedMs + Math.max(0, now - active.pausedAt),
-      pausedAt: null,
-      autoPauseReason: null,
-      lastHeartbeatAt: now
-    })
-    .where(eq(workSessions.id, active.id))
-    .run();
-
+  db.transaction((tx) => {
+    tx.update(workSessions)
+      .set({
+        pausedMs: active.pausedMs + Math.max(0, now - pausedAt),
+        pausedAt: null,
+        autoPauseReason: null,
+        lastHeartbeatAt: now
+      })
+      .where(eq(workSessions.id, active.id))
+      .run();
+    const change = { breakEndsAt: null, resumedAt: now };
+    tx.insert(timerRuns)
+      .values({ sessionId: active.id, ...newTimerRun({ mode: 'unlimited' }), ...change })
+      .onConflictDoUpdate({ target: timerRuns.sessionId, set: change })
+      .run();
+  });
   return getSession(active.id);
 }
 
 /**
  * Остановить таймер и посчитать стоимость.
  *
- * Возвращает `null`, если сессия оказалась короче минуты: учитывать в ней
- * нечего, а в списке дня и в будущем отчёте клиенту она была бы мусором.
- * Противоречия с БП2 нет — потерянного времени ровно ноль.
+ * Возвращает `null`, если после округления не набралось одной минуты.
  */
 export function stopTimer(endedAtOverride?: number): SessionRow | null {
   const db = openDatabase();
   const active = requireActive();
-  const now = endedAtOverride ?? Date.now();
+  // Даже если нажатие или восстановление опередило фоновый тик, не
+  // начисляем время за границей отсчёта или текущего фокуса.
+  const limit = workLimit(getTimerRun(active));
+  const requested = endedAtOverride ?? Date.now();
+  const now =
+    limit === null || active.pausedAt !== null
+      ? requested
+      : Math.min(requested, active.startedAt + active.pausedMs + limit);
 
   // Если стоим на паузе, сначала закрываем её, иначе пауза не попадёт в
   // накопленное время и минуты посчитаются завышенными.
   const pausedMs =
-    active.pausedAt === null ? active.pausedMs : active.pausedMs + Math.max(0, now - active.pausedAt);
+    active.pausedAt === null
+      ? active.pausedMs
+      : active.pausedMs + Math.max(0, now - active.pausedAt);
 
   const worked = elapsedMs({ ...active, endedAt: now, pausedAt: null, pausedMs }, now);
   const minutes = minutesFromMs(worked);
@@ -181,19 +245,22 @@ export function stopTimer(endedAtOverride?: number): SessionRow | null {
   const rate = pricing ? pricing.rateMinorPerHour : active.rateMinorPerHour;
   const amount = rate === null ? 0 : amountMinor(minutes, rate);
 
-  db.update(workSessions)
-    .set({
-      endedAt: now,
-      pausedAt: null,
-      pausedMs,
-      minutes,
-      ...pricing,
-      amountMinor: amount,
-      autoPauseReason: null,
-      lastHeartbeatAt: now
-    })
-    .where(eq(workSessions.id, active.id))
-    .run();
+  db.transaction((tx) => {
+    tx.delete(timerRuns).where(eq(timerRuns.sessionId, active.id)).run();
+    tx.update(workSessions)
+      .set({
+        endedAt: now,
+        pausedAt: null,
+        pausedMs,
+        minutes,
+        ...pricing,
+        amountMinor: amount,
+        autoPauseReason: null,
+        lastHeartbeatAt: now
+      })
+      .where(eq(workSessions.id, active.id))
+      .run();
+  });
 
   return getSession(active.id);
 }
@@ -222,35 +289,44 @@ export function heartbeat(): void {
     .run();
 }
 
-/**
- * Решение по найденной незакрытой сессии (БП5).
- *
- * `continue` — продолжить отсчёт, как будто приложение не закрывалось.
- * `close` — закрыть сессию указанным временем; по умолчанию берётся момент
- * последней отметки, потому что дальше него работа точно не шла.
- * `discard` — отбросить: бывает, что таймер забыли выключить на выходных.
- */
+/** Фоновый отсчёт не продолжается, пока пользователь выбирает вариант восстановления. */
 export function resolveRecovery(
   action: 'continue' | 'close' | 'discard',
   endedAt?: number
 ): SessionRow | null {
   const active = requireActive();
-  recoveryPending = false;
-
-  if (action === 'continue') {
-    heartbeat();
-    return getSession(active.id);
-  }
-
-  if (action === 'discard') {
-    discardTimer();
-    return null;
-  }
-
+  if (!recoveryPending) throw new Error('Нет таймера для восстановления');
   const fallback = active.lastHeartbeatAt ?? active.startedAt;
-  const chosen = endedAt ?? fallback;
-  if (chosen <= active.startedAt) {
-    throw new Error('Окончание должно быть позже начала сессии');
+  let result: SessionRow | null;
+  if (action === 'continue') {
+    // При ограничении времени сохраняем остаток с последней отметки. У
+    // таймеров без ограничения сохраняется прежнее поведение восстановления.
+    const run = getTimerRun(active);
+    if (run.plan.mode !== 'unlimited' && active.pausedAt === null) {
+      const now = Date.now();
+      openDatabase().transaction((tx) => {
+        tx.update(workSessions)
+          .set({ pausedMs: active.pausedMs + Math.max(0, now - fallback), lastHeartbeatAt: now })
+          .where(eq(workSessions.id, active.id))
+          .run();
+        tx.update(timerRuns)
+          .set({ resumedAt: now })
+          .where(eq(timerRuns.sessionId, active.id))
+          .run();
+      });
+    } else heartbeat();
+    result = getSession(active.id);
+  } else if (action === 'discard') {
+    discardTimer();
+    result = null;
+  } else {
+    if (action !== 'close') throw new Error('Выберите действие для восстановления таймера');
+    const chosen = endedAt ?? fallback;
+    if (!Number.isFinite(chosen) || chosen <= active.startedAt) {
+      throw new Error('Окончание должно быть позже начала сессии');
+    }
+    result = stopTimer(chosen);
   }
-  return stopTimer(chosen);
+  recoveryPending = false;
+  return result;
 }

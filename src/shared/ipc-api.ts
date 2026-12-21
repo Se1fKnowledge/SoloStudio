@@ -166,6 +166,7 @@ export interface ProjectPickerRow {
 
 export interface TaskPickerRow {
   id: string;
+  rateMinorPerHour: number | null;
   title: string;
   fixedPriceMinor: number | null;
   currency: string;
@@ -640,11 +641,32 @@ export interface SessionView extends SessionRow {
   tags: TagRow[];
 }
 
+export interface PomodoroPlan {
+  mode: 'pomodoro';
+  focusMinutes: number;
+  shortMinutes: number;
+  longMinutes: number;
+  longEvery: number;
+  cycles: number;
+  autoResume: boolean;
+}
+
+export type TimerPlan =
+  { mode: 'unlimited' } | { mode: 'countdown'; minutes: number } | PomodoroPlan;
+
+/** Состояние одного запуска. Время работы по-прежнему хранится в отрезке. */
+export interface TimerRun {
+  plan: TimerPlan;
+  completed: number;
+  lastBreakMs: number;
+  breakEndsAt: number | null;
+  resumedAt: number | null;
+}
+
 export interface StartTimerInput {
-  /** null допустим: БТ2.7 разрешает засекать время без указания задачи. */
-  taskId: string | null;
-  /** Проект без задачи: время можно учитывать на проект целиком. */
-  projectId: string | null;
+  taskId: string;
+  confirmed: true;
+  plan: TimerPlan;
   note: string;
   isBillable: boolean;
 }
@@ -705,15 +727,14 @@ export interface TimerState {
   active: SessionView | null;
   /** При запуске нашлась незакрытая сессия и ждёт решения пользователя (БП5). */
   recoveryPending: boolean;
-  /** Идёт перерыв, осталось столько миллисекунд. */
-  breakEndsAt: number | null;
+  run: TimerRun | null;
 }
 
 /** События, которые главный процесс присылает интерфейсу сам. */
 export type TimerEvent =
-  | { type: 'changed' }
   | { type: 'break-start'; durationMinutes: number }
-  | { type: 'break-end' }
+  | { type: 'break-end'; resumed: boolean }
+  | { type: 'timer-finished'; minutes: number }
   | { type: 'idle-pause'; idleMinutes: number };
 
 export type RecoveryAction = 'continue' | 'close' | 'discard';

@@ -126,6 +126,10 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
             />
           </Field>
 
+          <p className="mb-3 text-xs text-ink-2">
+            Обычные перерывы действуют в режиме без ограничения и при обратном отсчёте. Для Pomodoro
+            задайте ритм перед запуском.
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Перерыв каждые, минут" hint="0 — не напоминать">
               <input
@@ -153,7 +157,7 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
               checked={breakSound}
               onChange={(event) => setBreakSound(event.target.checked)}
             />
-            Звук в начале и в конце перерыва
+            Звук в начале и в конце перерыва, при завершении таймера
           </label>
 
           <h2 className="mb-4 mt-6 text-xs font-semibold uppercase tracking-wider text-ink-3">

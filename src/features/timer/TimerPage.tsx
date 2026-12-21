@@ -19,7 +19,8 @@ export function TimerPage(): ReactElement {
   const { day, error, notice, dismissError, dismissNotice } = useTimer();
   const [view, setView] = useView();
   const [filter, setFilter] = useTimeFilter(view);
-  const options = useTimeTargets();
+  const [revision, setRevision] = useState(0);
+  const options = useTimeTargets(revision);
 
   const [manual, setManual] = useState(false);
 
@@ -43,7 +44,7 @@ export function TimerPage(): ReactElement {
         </div>
       )}
 
-      <TimerBar options={options} />
+      <TimerBar options={options} reloadTasks={() => setRevision((value) => value + 1)} />
 
       {/* Сетка показывает, как лёг день; список нужен для разбора: пометить
           подтверждённым, увидеть правки и источник отрезка. */}

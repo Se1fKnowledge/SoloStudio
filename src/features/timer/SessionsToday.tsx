@@ -20,7 +20,7 @@ const useJournalRange = createScreenState<FinanceRange | null>(null);
 
 /** Учтённые отрезки за день или произвольный период. */
 export function SessionsToday({ filter }: { filter: TimeFilter }): ReactElement {
-  const { sessions, day, setDay, busy, removeSession, confirmSessions } = useTimer();
+  const { sessions, timer, day, setDay, busy, removeSession, confirmSessions } = useTimer();
   const today = useToday();
   // null — форма закрыта.
   const [form, setForm] = useState<{ row: SessionView | null } | null>(null);
@@ -158,7 +158,11 @@ export function SessionsToday({ filter }: { filter: TimeFilter }): ReactElement 
                   <div className="text-xs text-ink-3">{dateLabel(dayKey(session.startedAt))}</div>
                 )}
                 {formatClock(session.startedAt)}
-                {session.endedAt === null ? ' — идёт' : `–${formatClock(session.endedAt)}`}
+                {session.endedAt !== null
+                  ? `–${formatClock(session.endedAt)}`
+                  : timer?.active?.pausedAt != null
+                    ? ' · пауза'
+                    : ' — идёт'}
               </div>
 
               <div className="min-w-0 flex-1">

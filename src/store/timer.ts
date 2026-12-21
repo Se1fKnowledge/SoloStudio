@@ -10,6 +10,7 @@ import {
   startOfWeek,
   weekDays
 } from '@shared/dates';
+import { formatMinutes } from '@shared/timer-math';
 import { isStepMinutes, type StepMinutes } from '@shared/grid';
 import type {
   AppSettings,
@@ -136,7 +137,11 @@ export const useTimer = create<TimerStoreState>((set, get) => {
         // о начале перерыва, его конце и автопаузе по простою.
         unsubscribe?.();
         unsubscribe = api().onTimerEvent((event) => {
-          if (event.type === 'changed') {
+          if (event.type === 'timer-finished') {
+            if (get().settings?.breakSound !== false) playBreakEnd();
+            set({
+              notice: 'Таймер завершён. В журнал добавлено ' + formatMinutes(event.minutes) + '.'
+            });
             void get().refresh();
             return;
           }
@@ -148,7 +153,11 @@ export const useTimer = create<TimerStoreState>((set, get) => {
           }
           if (event.type === 'break-end') {
             if (get().settings?.breakSound !== false) playBreakEnd();
-            set({ notice: 'Перерыв закончился, таймер снова идёт.' });
+            set({
+              notice: event.resumed
+                ? 'Перерыв закончился, таймер снова идёт.'
+                : 'Перерыв завершён. Нажмите «Продолжить», когда вернётесь к работе.'
+            });
             void get().refresh();
             return;
           }
@@ -197,7 +206,8 @@ export const useTimer = create<TimerStoreState>((set, get) => {
 
     pause: () =>
       guard(async () => {
-        set({ timer: await api().timer.pause() });
+        const timer = await api().timer.pause();
+        set(timer.active && !timer.active.autoPauseReason ? { timer, notice: null } : { timer });
       }),
 
     resume: () =>
@@ -207,13 +217,13 @@ export const useTimer = create<TimerStoreState>((set, get) => {
 
     stop: () =>
       guard(async () => {
-        set({ timer: await api().timer.stop() });
+        set({ timer: await api().timer.stop(), notice: null });
         await reload();
       }),
 
     discard: () =>
       guard(async () => {
-        set({ timer: await api().timer.discard() });
+        set({ timer: await api().timer.discard(), notice: null });
         await reload();
       }),
 

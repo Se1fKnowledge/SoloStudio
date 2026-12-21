@@ -3,6 +3,8 @@ import { openDatabase } from '../db';
 import { clients, projects, tasks } from '../db/schema';
 import { newId } from './ids';
 import { replaceTags } from './tags';
+import { hourlyRate } from './rates';
+import { getSettings } from './settings';
 import { isCalendarDay } from '../../src/shared/dates';
 import { parseMinor } from '../../src/shared/money';
 import {
@@ -366,11 +368,13 @@ export function listAllProjects(): ProjectPickerRow[] {
 
 export function listAllTasks(): TaskPickerRow[] {
   const db = openDatabase();
+  const { defaultRateMinorPerHour } = getSettings();
   return db
     .select({
       id: tasks.id,
       title: tasks.title,
       fixedPriceMinor: tasks.fixedPriceMinor,
+      rateMinorPerHour: projects.rateMinorPerHour,
       currency: projects.currency,
       isBillable: tasks.isBillable,
       projectId: tasks.projectId,
@@ -382,5 +386,12 @@ export function listAllTasks(): TaskPickerRow[] {
     .innerJoin(clients, eq(projects.clientId, clients.id))
     .where(and(isNull(tasks.archivedAt), isNull(projects.archivedAt), isNull(clients.archivedAt)))
     .orderBy(asc(clients.name), asc(projects.name), asc(tasks.title))
-    .all();
+    .all()
+    .map((row) => ({
+      ...row,
+      rateMinorPerHour:
+        row.fixedPriceMinor === null
+          ? hourlyRate(row, defaultRateMinorPerHour).rateMinorPerHour
+          : null
+    }));
 }

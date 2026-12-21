@@ -16,13 +16,21 @@ export interface TargetOptions {
 }
 
 /** Форма использует цену из того же списка, из которого выбирается задача. */
-export function useTimeTargets() {
+export function useTimeTargets(revision = 0) {
   const [options, setOptions] = useState<TargetOptions>({ tasks: [], projects: [] });
   useEffect(() => {
+    let active = true;
     void Promise.all([api().tasks.listAll(), api().projects.listAll()])
-      .then(([tasks, projects]) => setOptions({ tasks, projects }))
-      .catch(() => setOptions({ tasks: [], projects: [] }));
-  }, []);
+      .then(([tasks, projects]) => {
+        if (active) setOptions({ tasks, projects });
+      })
+      .catch(() => {
+        if (active) setOptions({ tasks: [], projects: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [revision]);
 
   return options;
 }

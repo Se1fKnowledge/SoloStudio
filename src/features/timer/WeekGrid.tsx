@@ -590,7 +590,7 @@ function RunningBlock({
   dayHeight: number;
 }): ReactElement | null {
   const now = useNow();
-  const slice = sliceForDay(session.startedAt, now, dayStart, dayEnd);
+  const slice = sliceForDay(session.startedAt, session.pausedAt ?? now, dayStart, dayEnd);
   if (slice === null) return null;
 
   const top = (slice.topMinutes / DAY_MINUTES) * dayHeight;

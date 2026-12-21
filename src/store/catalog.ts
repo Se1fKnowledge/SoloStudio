@@ -32,7 +32,11 @@ interface CatalogState {
 
   saveClient: (id: string | null, input: ClientInput) => Promise<void>;
   saveProject: (id: string | null, input: ProjectInput) => Promise<void>;
-  saveTask: (id: string | null, input: TaskInput) => Promise<void>;
+  saveTask: (
+    id: string | null,
+    input: TaskInput,
+    onCreated?: (task: TaskRow) => void
+  ) => Promise<void>;
 
   archiveClient: (id: string, archived: boolean) => Promise<void>;
   archiveProject: (id: string, archived: boolean) => Promise<void>;
@@ -115,7 +119,8 @@ export const useCatalog = create<CatalogState>((set, get) => {
 
     saveClient: (id, input) =>
       guard(async () => {
-        const saved = id === null ? await api().clients.create(input) : await api().clients.update(id, input);
+        const saved =
+          id === null ? await api().clients.create(input) : await api().clients.update(id, input);
         set({ clientId: saved.id });
         await loadClients();
       }),
@@ -128,11 +133,12 @@ export const useCatalog = create<CatalogState>((set, get) => {
         await loadProjects(input.clientId);
       }),
 
-    saveTask: (id, input) =>
+    saveTask: (id, input, onCreated) =>
       guard(async () => {
-        if (id === null) await api().tasks.create(input);
-        else await api().tasks.update(id, input);
+        const saved =
+          id === null ? await api().tasks.create(input) : await api().tasks.update(id, input);
         await loadTasks(input.projectId);
+        if (id === null) onCreated?.(saved);
       }),
 
     archiveClient: (id, archived) =>

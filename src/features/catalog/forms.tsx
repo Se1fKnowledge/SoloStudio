@@ -434,12 +434,14 @@ export function TaskForm({
   defaultTag,
   allowProjectChoice = false,
   onSaved,
+  onCreated,
   onClose
 }: {
   projectId: string | null;
   defaultStatus?: TaskStatus;
   defaultTag?: string | null;
   allowProjectChoice?: boolean;
+  onCreated?: (task: TaskRow) => void;
   onSaved?: (input: {
     status: TaskStatus;
     plannedFrom: string | null;
@@ -507,19 +509,23 @@ export function TaskForm({
           if (busy || tagPending) return;
           void save(
             () =>
-              saveTask(initial?.id ?? null, {
-                projectId,
-                tagIds,
-                title,
-                description,
-                status,
-                priority,
-                isBillable,
-                estimateMinutes: estimate.trim() === '' ? null : Number(estimate),
-                fixedPrice,
-                plannedFrom: plannedFrom || null,
-                plannedTo: plannedTo || null
-              }),
+              saveTask(
+                initial?.id ?? null,
+                {
+                  projectId,
+                  tagIds,
+                  title,
+                  description,
+                  status,
+                  priority,
+                  isBillable,
+                  estimateMinutes: estimate.trim() === '' ? null : Number(estimate),
+                  fixedPrice,
+                  plannedFrom: plannedFrom || null,
+                  plannedTo: plannedTo || null
+                },
+                onCreated
+              ),
             () => {
               onSaved?.({
                 status,

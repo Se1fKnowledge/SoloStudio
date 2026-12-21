@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './timer.css';
 
 /* ═══════════════════════════════════════════════════════════════════
    Токены оформления.
@@ -304,12 +305,6 @@ option {
   color: var(--ss-ink);
   letter-spacing: -0.05em;
   margin-right: 6px;
-}
-.timer-panel > select {
-  min-width: 140px;
-}
-.timer-panel > input {
-  width: clamp(150px, 17vw, 310px);
 }
 .task-tools,
 .task-filters,

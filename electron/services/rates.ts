@@ -2,10 +2,12 @@ import { eq } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projects, tasks } from '../db/schema';
 import { getSettings } from './settings';
-import type { ResolvedRate, SessionRow, StartTimerInput } from '../../src/shared/ipc-api';
+import type { ResolvedRate, SessionRow, SessionInput } from '../../src/shared/ipc-api';
 
 /** Одинаковый снимок для таймера, ручного ввода и смены привязки отрезка. */
-export function sessionPricing(input: StartTimerInput | SessionRow) {
+export function sessionPricing(
+  input: Pick<SessionRow | SessionInput, 'taskId' | 'projectId' | 'isBillable'>
+) {
   const rate = resolveRate(input.taskId, input.projectId);
   return {
     rateMinorPerHour: rate.rateMinorPerHour,
@@ -43,20 +45,7 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get();
     if (!project) throw new Error('Проект не найден');
 
-    if (project.rateMinorPerHour !== null) {
-      return {
-        rateMinorPerHour: project.rateMinorPerHour,
-        source: 'project',
-        currency: project.currency
-      };
-    }
-    return appSettings.defaultRateMinorPerHour > 0
-      ? {
-          rateMinorPerHour: appSettings.defaultRateMinorPerHour,
-          source: 'default',
-          currency: project.currency
-        }
-      : { rateMinorPerHour: null, source: 'none', currency: project.currency };
+    return hourlyRate(project, appSettings.defaultRateMinorPerHour);
   }
 
   if (taskId === null) {
@@ -85,6 +74,14 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
     };
   }
 
+  return hourlyRate(project, appSettings.defaultRateMinorPerHour);
+}
+
+/** В окне запуска показываем ту же ставку, которая попадёт в снимок отрезка. */
+export function hourlyRate(
+  project: { rateMinorPerHour: number | null; currency: string },
+  defaultRate: number
+): ResolvedRate {
   if (project.rateMinorPerHour !== null) {
     return {
       rateMinorPerHour: project.rateMinorPerHour,
@@ -93,9 +90,9 @@ export function resolveRate(taskId: string | null, projectId: string | null): Re
     };
   }
 
-  if (appSettings.defaultRateMinorPerHour > 0) {
+  if (defaultRate > 0) {
     return {
-      rateMinorPerHour: appSettings.defaultRateMinorPerHour,
+      rateMinorPerHour: defaultRate,
       source: 'default',
       currency: project.currency
     };

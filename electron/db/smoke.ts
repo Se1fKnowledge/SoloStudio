@@ -8,6 +8,7 @@ import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
 import { clientChecks } from './clients.smoke';
 import { navigationChecks } from './navigation.smoke';
+import { timerPlanChecks } from './timer-plan.smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -1223,7 +1224,8 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
 
       const started = timer.startTimer({
         taskId: task.id,
-        projectId: null,
+        confirmed: true,
+        plan: { mode: 'countdown', minutes: 180 },
         note: 'вёрстка',
         isBillable: true
       });
@@ -1248,7 +1250,8 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       try {
         timer.startTimer({
           taskId: task.id,
-          projectId: null,
+          confirmed: true,
+          plan: { mode: 'countdown', minutes: 180 },
           note: 'вторая',
           isBillable: true
         });
@@ -1309,6 +1312,10 @@ export function runTimerSmokeTest(reportPath: string, phase: 'start' | 'recover'
       if (found === null) throw new Error('После перезапуска незакрытая сессия не найдена');
 
       report.sessionId = found.id;
+      const restored = timer.getTimerRun(found);
+      if (restored.plan.mode !== 'countdown' || restored.plan.minutes !== 180)
+        throw new Error('Настройки таймера потеряны после перезапуска');
+      report.restoredPlan = restored.plan;
       report.pausedMsAfterRestart = found.pausedMs;
       report.taskLinkSurvived = found.taskId !== null;
 
@@ -1747,6 +1754,9 @@ export async function runRendererSmokeTest(
           await wait(() => modal().innerText.includes('5 000,00 ₽ за задачу') && !modal().innerText.includes('Стоимость'), 'фиксированная цена при вводе времени');
           enter(modal().querySelector('select'), target.value);
           await wait(() => modal().innerText.includes('Стоимость'), 'возврат к почасовому вводу');
+          // До 09:00 стандартное начало ещё в будущем и не попадает в сводку «всё время».
+          enter(modal().querySelector('input[type=time]'), '00:00');
+          await sleep();
           enter(modal().querySelector('[placeholder="1:30"]'), '1:30');
           const textFields = modal().querySelectorAll('input:not([type]):not([placeholder]):not([aria-label])');
           enter(textFields[0], 'Первый вариант макета');
@@ -1764,6 +1774,7 @@ export async function runRendererSmokeTest(
       report.planning = await planningChecks(window);
       report.clients = await clientChecks(window);
       report.navigation = await navigationChecks(window);
+      report.timerSetup = await timerPlanChecks(window);
     }
 
 

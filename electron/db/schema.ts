@@ -1,3 +1,4 @@
+import type { TimerPlan } from '../../src/shared/ipc-api';
 import { sql } from 'drizzle-orm';
 import {
   sqliteTable,
@@ -297,6 +298,18 @@ export const workSessions = sqliteTable(
     index('work_sessions_report_idx').on(table.reportId)
   ]
 );
+
+/** Только открытые таймеры. Закрытые отрезки и отчёты остаются без изменений. */
+export const timerRuns = sqliteTable('timer_runs', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .references(() => workSessions.id, { onDelete: 'cascade' }),
+  plan: text('plan', { mode: 'json' }).$type<TimerPlan>().notNull(),
+  completed: integer('completed').notNull().default(0),
+  lastBreakMs: integer('last_break_ms').notNull().default(0),
+  breakEndsAt: integer('break_ends_at'),
+  resumedAt: integer('resumed_at')
+});
 
 /**
  * Выданный клиенту отчёт (БТ4).

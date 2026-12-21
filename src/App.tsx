@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Icon } from '@shared/ui/Icon';
 import { currentZone, humanDay, weekdayShort } from '@shared/dates';
-import { elapsedMs, formatElapsed } from '@shared/timer-math';
+import { timerDisplay } from '@shared/timer-plan';
 import { useNow, useToday } from '@/clock';
 import { useTimer } from './store/timer';
 import { RecoveryDialog } from './features/timer/RecoveryDialog';
@@ -144,18 +144,28 @@ export function App(): ReactElement {
 }
 
 function ActiveClock({ onOpen }: { onOpen: () => void }): ReactElement | null {
-  const active = useTimer((s) => s.timer?.active);
+  const timer = useTimer((s) => s.timer);
+  const notice = useTimer((s) => s.notice);
   const now = useNow();
-  if (!active) return null;
+  if (!timer?.active || !timer.run)
+    return notice ? (
+      <button className="active-clock" onClick={onOpen} title={notice}>
+        <Icon name="timer" /> Таймер завершён
+      </button>
+    ) : null;
+  const { active, run } = timer;
+  const { label, clock } = timerDisplay(active, run, now);
+  const paused = active.pausedAt !== null && run.breakEndsAt === null;
   return (
     <button
       className="active-clock"
       onClick={onOpen}
+      data-paused={active.pausedAt !== null}
       title={active.taskTitle ?? active.projectName ?? 'Перейти к таймеру'}
     >
       <Icon name="timer" />
-      {active.pausedAt !== null ? 'Пауза · ' : ''}
-      {formatElapsed(elapsedMs(active, active.pausedAt ?? now))}
+      {paused ? 'Пауза · ' : run.plan.mode === 'unlimited' && !run.breakEndsAt ? '' : label + ' · '}
+      {clock}
     </button>
   );
 }

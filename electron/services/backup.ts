@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { splitLegacyTags } from '../db/tag-scopes';
 import { rawConnection } from '../db';
 import { CONTACT_TYPES, LINK_CATEGORIES } from '../../src/shared/client-profile';
-import type { BackupSummary } from '../../src/shared/ipc-api';
+import { timerPlanError } from '../../src/shared/timer-plan';
+import type { BackupSummary, TimerPlan } from '../../src/shared/ipc-api';
 
 /**
  * Резервная копия и перенос данных (БТ5).
@@ -192,6 +193,7 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
   }
 
   const checked = backup as BackupFile;
+  validateTimerRuns(checked);
   // При импорте старой копии миграции уже применены к базе-приёмнику.
   // Воссоздаём тот же начальный порядок, что и при обновлении SQLite.
   const rows = checked.tables.tasks;
@@ -208,6 +210,40 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
     }
   }
   return { backup: checked, summary: summarize(checked) };
+}
+
+// У старых копий нет timer_runs. В новых у плана должен быть один открытый отрезок.
+function validateTimerRuns(backup: BackupFile): void {
+  const runs = backup.tables.timer_runs ?? [];
+  if (!runs.length) return;
+  const invalid = new Error('В копии повреждены настройки активного таймера');
+  const run = runs[0]!;
+  const session = backup.tables.work_sessions?.find((row) => row.id === run.session_id);
+  if (runs.length > 1 || !session || session.ended_at !== null || typeof run.plan !== 'string')
+    throw invalid;
+  let plan: TimerPlan;
+  try {
+    plan = JSON.parse(run.plan) as TimerPlan;
+  } catch {
+    throw invalid;
+  }
+  const valid = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (
+    timerPlanError(plan) ||
+    !valid(run.completed) ||
+    !valid(run.last_break_ms) ||
+    (run.resumed_at !== null && !valid(run.resumed_at)) ||
+    (run.break_ends_at !== null &&
+      (!valid(run.break_ends_at) ||
+        !valid(session.paused_at) ||
+        session.auto_pause_reason !== 'break' ||
+        run.break_ends_at <= session.paused_at)) ||
+    (plan.mode === 'pomodoro' &&
+      (run.completed >= plan.cycles ||
+        run.last_break_ms !== run.completed * plan.focusMinutes * 60_000))
+  )
+    throw invalid;
 }
 
 /** Копия текущей базы перед заменой. VACUUM INTO даёт целый файл и при WAL. */
@@ -230,6 +266,7 @@ export function snapshotDatabase(): string {
  */
 export function importBackup(backup: BackupFile): { snapshot: string } {
   const sqlite = client();
+  validateTimerRuns(backup);
   const snapshot = snapshotDatabase();
   const tables = userTables();
 

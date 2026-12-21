@@ -1,0 +1,187 @@
+.studio-modal:has(> .modal-body > .timer-setup) {
+  max-width: min(636px, 94vw);
+}
+.timer-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.timer-modes,
+.timer-duration,
+.timer-controls,
+.timer-controls button,
+.timer-number span,
+.pomodoro-preview span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.active-clock[data-paused='true'] {
+  color: var(--ss-warn);
+  background: color-mix(in srgb, var(--ss-warn) 11%, transparent);
+}
+.timer-modes {
+  margin-top: 4px;
+  padding: 4px;
+  gap: 4px;
+  border-radius: 10px;
+  background: var(--ss-surface-2);
+}
+.timer-modes button,
+.timer-duration button {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ss-ink-2);
+  border-radius: 7px;
+}
+.timer-modes button:hover,
+.timer-duration button:hover {
+  color: var(--ss-accent);
+}
+.timer-modes button[aria-pressed='true'] {
+  background: var(--ss-surface);
+  color: var(--ss-accent);
+  box-shadow: var(--ss-shadow);
+}
+.timer-duration {
+  align-items: flex-end;
+}
+.timer-duration button {
+  border: 1px solid var(--ss-line);
+  height: 38px;
+}
+.timer-duration button[aria-pressed='true'] {
+  color: var(--ss-accent);
+  border-color: currentColor;
+  background: color-mix(in srgb, var(--ss-accent) 8%, transparent);
+}
+.timer-duration label {
+  width: 26%;
+}
+.timer-number {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--ss-ink-2);
+}
+.timer-number input {
+  height: 38px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ss-ink);
+  font-variant-numeric: tabular-nums;
+}
+.pomodoro-fields {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.pomodoro-fields label {
+  grid-column: span 2;
+}
+.pomodoro-fields label:nth-child(-n + 2) {
+  grid-column: span 3;
+}
+.pomodoro-preview {
+  padding: 10px 13px 13px;
+  border: 1px solid var(--ss-line);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.pomodoro-preview span:first-child {
+  color: var(--ss-accent);
+}
+.pomodoro-preview span:last-child {
+  color: var(--ss-ok);
+}
+.pomodoro-strip,
+.pomodoro-strip > div {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 8px;
+}
+.pomodoro-strip {
+  margin-top: 10px;
+}
+.pomodoro-strip i {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ss-accent);
+}
+.pomodoro-strip i + i {
+  background: var(--ss-ok);
+}
+.running-timer {
+  --timer-color: var(--ss-accent);
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 16px 20px 19px;
+  box-shadow: var(--ss-shadow);
+}
+.running-timer[data-paused='true'] {
+  --timer-color: var(--ss-warn);
+}
+.timer-controls button {
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  font-size: 14px;
+}
+.timer-readout {
+  color: var(--timer-color);
+}
+.timer-readout .font-mono {
+  letter-spacing: -0.05em;
+}
+.timer-progress {
+  position: absolute;
+  bottom: 0;
+  inset-inline: 10px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--ss-surface-2);
+  overflow: hidden;
+}
+.timer-progress > div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--timer-color);
+}
+@media (max-width: 1120px) {
+  .running-timer {
+    gap: 8px 18px;
+    padding: 12px 16px 15px;
+  }
+  .timer-controls {
+    width: 100%;
+  }
+  .timer-controls button:last-child {
+    margin-left: auto;
+  }
+}
+@media (max-height: 740px) {
+  .timer-setup {
+    gap: 7px;
+  }
+  .studio-modal:has(> .modal-body > .timer-setup) .modal-head {
+    padding-block: 10px;
+  }
+  .studio-modal:has(> .modal-body > .timer-setup) > .modal-body {
+    padding-block: 12px;
+  }
+  .timer-setup .form-actions {
+    padding-block: 10px;
+  }
+}

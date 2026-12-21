@@ -2,93 +2,89 @@ import { useState, type ReactElement } from 'react';
 import { Icon } from '@shared/ui/Icon';
 import { useNow } from '@/clock';
 import { formatElapsed, elapsedMs } from '@shared/timer-math';
+import { timerDisplay } from '@shared/timer-plan';
 import { formatMinor } from '@shared/money';
 import { formatClock } from '@shared/dates';
-import { ghostButton, okButton, plainButton, primaryButton } from '@shared/ui/Field';
-import type { SessionView } from '@shared/ipc-api';
+import { ghostButton, plainButton, primaryButton } from '@shared/ui/Field';
+import type { SessionView, TimerPlan, TimerRun } from '@shared/ipc-api';
+import { createScreenState } from '../../store/screenState';
 import { useTimer } from '../../store/timer';
-import {
-  NO_TARGET,
-  TargetPicker,
-  fixedTarget,
-  type Target,
-  type TargetOptions
-} from './TargetPicker';
+import type { TargetOptions } from './TargetPicker';
+import { TimerSetup, TimerTaskSelect } from './TimerSetup';
 
-/**
- * Бегущий счётчик. Вынесен в отдельный компонент, чтобы секундный тикер
- * существовал только когда сессия идёт: на паузе и без сессии пересчитывать
- * нечего, и подписка не создаётся.
- */
-function Elapsed({ session, paused }: { session: SessionView; paused: boolean }): ReactElement {
+const useLastTimer = createScreenState<{ taskId: string; plan: TimerPlan }>({
+  taskId: '',
+  plan: { mode: 'unlimited' }
+});
+
+function ActiveTimer({ session, run }: { session: SessionView; run: TimerRun }): ReactElement {
+  const { busy, pause, resume, stop, discard } = useTimer();
   const now = useNow();
-  const shown = paused ? (session.pausedAt ?? now) : now;
+  const { label, clock, progress } = timerDisplay(session, run, now);
+  const paused = session.pausedAt !== null;
+  const resting = run.breakEndsAt !== null;
+  const waiting = paused && !resting && session.autoPauseReason === 'break';
+  const status = resting
+    ? run.plan.mode === 'pomodoro' && !run.plan.autoResume
+      ? 'После отдыха нажмите «Продолжить»'
+      : 'После отдыха таймер продолжит работу'
+    : waiting
+      ? 'Ожидает продолжения'
+      : session.autoPauseReason === 'idle'
+        ? 'Пауза из-за простоя'
+        : paused
+          ? 'На паузе'
+          : null;
+  const rate =
+    session.isBillable === 0
+      ? 'Без оплаты'
+      : session.rateSource === 'fixed'
+        ? 'Фиксированная цена'
+        : session.rateMinorPerHour !== null
+          ? formatMinor(session.rateMinorPerHour, session.currency) + '/ч'
+          : null;
   return (
-    <div className={`font-mono text-3xl font-semibold ${paused ? 'text-warn' : 'text-ok'}`}>
-      {formatElapsed(elapsedMs(session, shown))}
-    </div>
-  );
-}
-
-/**
- * Управление таймером.
- *
- * Секунды на счётчике интерфейс досчитывает сам, раз в секунду, из начала
- * сессии и накопленных пауз. Всё остальное приходит из главного процесса:
- * он может поставить таймер на паузу сам, из-за простоя или перерыва, и
- * интерфейс должен это отражать, а не спорить.
- */
-export function TimerBar({ options }: { options: TargetOptions }): ReactElement {
-  const { timer, busy, start, pause, resume, stop, discard } = useTimer();
-  const [target, setTarget] = useState<Target>(NO_TARGET);
-  const fixedTask = fixedTarget(options, target.taskId);
-  const [note, setNote] = useState('');
-  const [isBillable, setIsBillable] = useState(true);
-
-  const active = timer?.active ?? null;
-  const paused = active !== null && active.pausedAt !== null;
-
-  if (active !== null) {
-    return (
-      <section
-        className={`flex flex-wrap items-center gap-4 rounded-app border p-4 ${
-          paused ? 'border-warn/40 bg-warn/5' : 'border-ok/40 bg-ok/5'
-        }`}
-      >
-        <Elapsed session={active} paused={paused} />
-
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">
-            {active.taskTitle ?? active.projectName ?? 'Без задачи'}
-            {paused && (
-              <span className="ml-2 text-xs text-warn">
-                на паузе
-                {active.autoPauseReason === 'idle' && ' — не было активности'}
-                {active.autoPauseReason === 'break' && ' — перерыв'}
-              </span>
-            )}
-          </div>
-          <div className="truncate text-xs text-ink-3">
-            {[active.clientName, active.projectName].filter(Boolean).join(' · ') || 'вне проектов'}
-            {' · начат в '}
-            {formatClock(active.startedAt)}
-            {active.rateMinorPerHour !== null &&
-              ` · ${formatMinor(active.rateMinorPerHour, active.currency)}/ч`}
-            {active.rateSource === 'fixed' && ' · фиксированная цена за задачу'}
-            {active.isBillable === 0 && ' · не оплачивается'}
-          </div>
+    <section
+      className="running-timer rounded-app border border-line bg-surface"
+      aria-label="Активный таймер"
+      data-paused={paused}
+    >
+      <div className="timer-readout">
+        <div className="text-xs font-medium">{label}</div>
+        <div className="font-mono text-3xl font-semibold">{clock}</div>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">
+          {session.taskTitle ?? session.projectName ?? 'Без задачи'}
         </div>
-
+        <div className="truncate text-xs text-ink-2">
+          {[session.clientName, session.projectName, rate].filter(Boolean).join(' · ')}
+        </div>
+        <div className="text-xs text-ink-2">
+          {run.plan.mode !== 'unlimited' || resting
+            ? 'В работе ' + formatElapsed(elapsedMs(session, now))
+            : 'Начало в ' + formatClock(session.startedAt)}
+          {status && <span className="text-warn"> · {status}</span>}
+        </div>
+      </div>
+      <div className="timer-controls">
         {paused ? (
           <button className={primaryButton} disabled={busy} onClick={() => void resume()}>
-            Продолжить
+            <Icon name="play" size={14} />
+            {resting ? 'Закончить перерыв' : 'Продолжить'}
           </button>
         ) : (
           <button className={plainButton} disabled={busy} onClick={() => void pause()}>
+            <Icon name="pause" size={14} />
             Пауза
           </button>
         )}
-        <button className={okButton} disabled={busy} onClick={() => void stop()}>
+        <button
+          className={paused ? plainButton : primaryButton}
+          disabled={busy}
+          onClick={() => void stop()}
+        >
+          <Icon name="stop" size={14} />
           Остановить и учесть
         </button>
         <button
@@ -96,64 +92,71 @@ export function TimerBar({ options }: { options: TargetOptions }): ReactElement 
           disabled={busy}
           title="Отбросить отрезок целиком"
           onClick={() => {
-            if (window.confirm('Отбросить текущий отрезок? Учтённое время будет потеряно.')) {
+            if (window.confirm('Отбросить текущий отрезок? Учтённое время будет потеряно.'))
               void discard();
-            }
           }}
         >
           Отбросить
         </button>
-      </section>
-    );
-  }
+      </div>
+      {progress !== null && (
+        <div className="timer-progress" aria-hidden="true">
+          <div style={{ width: progress * 100 + '%' }} />
+        </div>
+      )}
+    </section>
+  );
+}
 
+export function TimerBar({
+  options,
+  reloadTasks
+}: {
+  options: TargetOptions;
+  reloadTasks: () => void;
+}): ReactElement {
+  const { timer, busy, dismissError } = useTimer();
+  const [last, remember] = useLastTimer();
+  const [open, setOpen] = useState(false);
+  const taskId = options.tasks.some((task) => task.id === last.taskId) ? last.taskId : '';
+  if (timer?.active && timer.run) return <ActiveTimer session={timer.active} run={timer.run} />;
   return (
     <section className="timer-panel flex flex-wrap items-center gap-3 rounded-app border border-line bg-surface p-4">
-      <div className="font-mono text-3xl font-semibold text-ink-3">00:00:00</div>
-
-      {/* БТ2.7: время можно засекать без задачи и даже без проекта,
-          разобрав его потом. */}
-      <TargetPicker
-        value={target}
-        options={options}
-        onChange={setTarget}
-        className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2"
-      />
-
-      <input
-        className="w-56 rounded-lg border border-line bg-surface-2 px-3 py-2"
-        placeholder="Над чем работаете?"
-        aria-label="Описание работы"
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-      />
-
-      {fixedTask ? (
-        <span className="text-sm text-ink-2">
-          {fixedTask.isBillable
-            ? `${formatMinor(fixedTask.fixedPriceMinor, fixedTask.currency)} за задачу`
-            : 'Без оплаты'}
-        </span>
-      ) : (
-        <label className="flex items-center gap-2 text-sm text-ink-2">
-          <input
-            type="checkbox"
-            checked={isBillable}
-            onChange={(event) => setIsBillable(event.target.checked)}
-          />
-          оплачивается
-        </label>
-      )}
-
+      <div className="font-mono text-3xl font-semibold">00:00:00</div>
+      <div className="min-w-0 flex-1">
+        <TimerTaskSelect
+          tasks={options.tasks}
+          taskId={taskId}
+          onChange={(taskId) => remember({ ...last, taskId })}
+        />
+      </div>
       <button
         className={primaryButton}
-        disabled={busy}
-        onClick={() =>
-          void start({ taskId: target.taskId, projectId: target.projectId, note, isBillable })
-        }
+        disabled={busy || !timer}
+        onClick={() => {
+          dismissError();
+          setOpen(true);
+        }}
       >
-        <Icon name="play" size={15} /> Запустить
+        <Icon name="timer" size={16} />
+        Настроить таймер
       </button>
+      {open && (
+        <TimerSetup
+          tasks={options.tasks}
+          initialTask={taskId}
+          initialPlan={last.plan}
+          reloadTasks={reloadTasks}
+          onClose={() => {
+            dismissError();
+            setOpen(false);
+          }}
+          onStarted={(taskId, plan) => {
+            remember({ taskId, plan });
+            setOpen(false);
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -39,7 +39,7 @@ import {
 import * as catalog from './services/catalog';
 import * as sessions from './services/sessions';
 import * as timer from './services/timer';
-import { getBreakEndsAt, resetBreakCounter, startScheduler, stopScheduler } from './services/scheduler';
+import { startScheduler, stopScheduler, tick } from './services/scheduler';
 import { setTimeZone } from '../src/shared/dates';
 import { getSettings, saveSettings } from './services/settings';
 import * as tags from './services/tags';
@@ -111,7 +111,7 @@ function timerState(): TimerState {
   return {
     active: active === null ? null : (sessions.listOpenSessions()[0] ?? null),
     recoveryPending: timer.isRecoveryPending(),
-    breakEndsAt: getBreakEndsAt()
+    run: active ? timer.getTimerRun(active) : null
   };
 }
 
@@ -339,13 +339,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.timerState, () => timerState());
   ipcMain.handle(IPC.timerStart, (_event, input: StartTimerInput) => {
     timer.startTimer(input);
-    // Счётчик до перерыва считается от начала работы, а не от запуска
-    // приложения, иначе первый перерыв пришёлся бы на случайный момент.
-    resetBreakCounter();
     return timerState();
   });
   ipcMain.handle(IPC.timerPause, () => {
-    timer.pauseTimer('manual');
+    tick();
+    if (timer.getActiveSession()) timer.pauseTimer('manual');
     return timerState();
   });
   ipcMain.handle(IPC.timerResume, () => {
@@ -354,19 +352,16 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle(IPC.timerStop, () => {
     timer.stopTimer();
-    resetBreakCounter();
     return timerState();
   });
   ipcMain.handle(IPC.timerDiscard, () => {
     timer.discardTimer();
-    resetBreakCounter();
     return timerState();
   });
   ipcMain.handle(
     IPC.timerRecovery,
     (_event, action: RecoveryAction, endedAt: number | null) => {
       timer.resolveRecovery(action, endedAt ?? undefined);
-      resetBreakCounter();
       return timerState();
     }
   );

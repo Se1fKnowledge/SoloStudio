@@ -61,7 +61,13 @@ export function fixedPriceChecks() {
     amount: ''
   };
   const first = createManualSession(manual);
-  const active = startTimer({ taskId: task.id, projectId, note: '', isBillable: true });
+  const active = startTimer({
+    taskId: task.id,
+    confirmed: true,
+    plan: { mode: 'unlimited' },
+    note: '',
+    isBillable: true
+  });
   const second = stopTimer(active.startedAt + 30 * 60000);
   assert.ok(second);
   assert.deepEqual([first.minutes, second.minutes], [45, 30]);
