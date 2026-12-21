@@ -141,5 +141,5 @@ export async function boardChecks(window: BrowserWindow) {
  })()`);
   assert.ok(ui);
   assert.equal(listTasks(job.id).find((t) => t.title === 'Ретушь')?.archivedAt, null);
-  return { list: true, kanban: true, archive: true, backup: true, earnedOnce: true };
+  return { list: true, kanban: true, workspaceTabs: true, archive: true, backup: true, earnedOnce: true };
 }

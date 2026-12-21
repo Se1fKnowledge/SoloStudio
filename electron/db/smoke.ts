@@ -1621,6 +1621,10 @@ export async function runRendererSmokeTest(
           return { opened: false, columns: [], filters: [], plan: [], pages: [], preview: null };
         }
 
+        // Проверяем саму опцию, а не регистр или поведение innerText у select.
+        const projectFilter = document.querySelector('main select[aria-label="Фильтр по проекту"]');
+        const allProjects = projectFilter?.querySelector('option[value=""]')?.textContent.trim().toLowerCase() === 'все проекты';
+
         const planText = await open('План');
         const clientsText = await open('Клиенты');
         const projectsText = await open('Проекты');
@@ -1663,9 +1667,10 @@ export async function runRendererSmokeTest(
           columns: ['к работе', 'в работе', 'на проверке', 'готово'].filter((c) =>
             has(tasksText, c)
           ),
-          filters: ['все проекты', 'все теги', 'только оплачиваемые'].filter((f) =>
-            tasksText.includes(f)
-          ),
+          filters: [
+            allProjects ? 'все проекты' : '',
+            ...['все теги', 'только оплачиваемые'].filter((f) => has(tasksText, f))
+          ].filter(Boolean),
           pages,
           plan:
             planText === null
