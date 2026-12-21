@@ -29,7 +29,10 @@ import type {
   ReportSource,
   TaskStatus
 } from '../src/shared/ipc-api';
-import { closeDatabase, databaseFile, openDatabase } from './db';
+import { closeDatabase, databaseFile, openDatabase, replaceDemoDatabase } from './db';
+import { demoMode, isolateDemoProfile, openDemo } from './demo/launch';
+import { seedDemo } from './demo/seed';
+import { demoCheckPath, runDemoChecks } from './demo/smoke';
 import {
   runCatalogSmokeTest,
   runDbSmokeTest,
@@ -63,7 +66,9 @@ import * as backup from './services/backup';
  *   --smoke-renderer=<файл>             окно отрисовывается без ошибок
  *   --smoke-shot=<файл.png>             вдобавок снять окно в картинку
  *   --smoke-tab=<название>              какую вкладку снимать
+ *   --solostudio-demo --smoke-demo=<файл>   примеры и сброс в отдельном окне
  */
+isolateDemoProfile();
 const SMOKE_DB_PREFIX = '--smoke-db=';
 const SMOKE_CATALOG_PREFIX = '--smoke-catalog=';
 const SMOKE_TIMER_PREFIX = '--smoke-timer=';
@@ -89,6 +94,7 @@ const timerPhase = smokePhase === 'recover' ? 'recover' : 'start';
 function collectAppInfo(): AppInfo {
   return {
     appVersion: app.getVersion(),
+    demo: demoMode,
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     node: process.versions.node,
@@ -138,6 +144,7 @@ function createWindow(): BrowserWindow {
   // Внешние ссылки уходят в системный браузер, а не открываются внутри
   // приложения: окно Electron с чужим сайтом — это лишняя поверхность атаки.
   window.webContents.setWindowOpenHandler(({ url }) => {
+    if (demoMode) return { action: 'deny' };
     const target = externalUrl(url);
     if (target) void shell.openExternal(target).catch(() => console.warn('Не удалось открыть ссылку'));
     return { action: 'deny' };
@@ -173,7 +180,33 @@ const exportedFiles = new Set<string>();
 /** Проверенная копия, ждущая подтверждения импорта. */
 let pendingImport: ReturnType<typeof backup.readBackup>['backup'] | null = null;
 
+function reloadDemo(sender: Electron.WebContents): void {
+  pendingImport = null;
+  exportedFiles.clear();
+  setTimeZone(getSettings().timeZone);
+  timer.detectRecoveryOnStartup();
+  setImmediate(() => {
+    if (!sender.isDestroyed()) sender.reload();
+  });
+}
+
 function registerIpcHandlers(): void {
+  ipcMain.handle(IPC.demoOpen, () =>
+    openDemo(rendererReportPath && smokePhase === 'workflow' ? demoCheckPath() : undefined)
+  );
+  ipcMain.handle(IPC.demoReset, (event) => {
+    try {
+      replaceDemoDatabase(seedDemo);
+    } catch (error) {
+      if (demoMode) setTimeZone(getSettings().timeZone);
+      throw error;
+    }
+    reloadDemo(event.sender);
+  });
+  ipcMain.handle(IPC.demoExit, (event) => {
+    if (!demoMode) throw new Error('Это основное окно');
+    BrowserWindow.fromWebContents(event.sender)?.close();
+  });
   ipcMain.handle(IPC.appInfo, () => collectAppInfo());
 
   ipcMain.handle(IPC.clientsList, () => {
@@ -260,7 +293,10 @@ function registerIpcHandlers(): void {
       const owner = BrowserWindow.fromWebContents(event.sender);
       const options = {
         title: 'Сохранить отчёт',
-        defaultPath: join(app.getPath('documents'), reportFileName(document, format)),
+        defaultPath: join(
+          app.getPath('documents'),
+          (demoMode ? 'Демо — ' : '') + reportFileName(document, format)
+        ),
         filters: [EXPORT_FILTERS[format]]
       };
       const choice =
@@ -404,7 +440,10 @@ function registerIpcHandlers(): void {
     const stamp = new Date().toISOString().slice(0, 10);
     const options = {
       title: 'Сохранить резервную копию',
-      defaultPath: join(app.getPath('documents'), `SoloStudio — копия ${stamp}.json`),
+      defaultPath: join(
+        app.getPath('documents'),
+        `${demoMode ? 'Демо — ' : ''}SoloStudio — копия ${stamp}.json`
+      ),
       filters: [{ name: 'Резервная копия SoloStudio', extensions: ['json'] }]
     };
     const choice =
@@ -432,9 +471,10 @@ function registerIpcHandlers(): void {
     pendingImport = checked.backup;
     return checked.summary;
   });
-  ipcMain.handle(IPC.backupConfirm, () => {
+  ipcMain.handle(IPC.backupConfirm, (event) => {
     if (pendingImport === null) throw new Error('Сначала выберите файл копии');
     backup.importBackup(pendingImport);
+    if (demoMode) return reloadDemo(event.sender);
     pendingImport = null;
     // Перезапуск сбрасывает всё, что жило в памяти поверх старых данных:
     // таймер, планировщик перерывов, открытые экраны. Незакрытый отрезок из
@@ -451,19 +491,25 @@ function registerIpcHandlers(): void {
 }
 
 function main(): void {
-  app.on('second-instance', () => {
+  function focusWindow(): void {
     const [existing] = BrowserWindow.getAllWindows();
     if (existing) {
       if (existing.isMinimized()) existing.restore();
       existing.focus();
     }
-  });
+  }
+  app.on('second-instance', focusWindow);
+  if (demoMode) {
+    process.on('message', (message) => {
+      if (message === 'show-demo') focusWindow();
+    });
+  }
 
   app.on('window-all-closed', () => {
     // В самопроверке выходом управляет сам прогон: скрытое окно печати PDF,
     // закрывшись, иначе уронило бы приложение посреди проверки вместе с базой.
     if (isSmokeRun) return;
-    if (process.platform !== 'darwin') app.quit();
+    if (demoMode || process.platform !== 'darwin') app.quit();
   });
 
   app.on('activate', () => {
@@ -479,6 +525,22 @@ function main(): void {
   registerIpcHandlers();
 
   void app.whenReady().then(async () => {
+    if (demoMode) {
+      try {
+        replaceDemoDatabase(seedDemo);
+        startScheduler();
+        const window = createWindow();
+        const checkPath = argValue('--smoke-demo=');
+        window.webContents.once('did-finish-load', () => {
+          if (process.connected) process.send?.('demo-ready');
+          if (checkPath) void runDemoChecks(window, checkPath, rendererShotPath);
+        });
+      } catch (error) {
+        console.error('Ошибка подготовки деморежима', error);
+        app.exit(1);
+      }
+      return;
+    }
     if (smokeReportPath !== undefined) {
       const ok = runDbSmokeTest(smokeReportPath);
       app.exit(ok ? 0 : 1);
@@ -538,11 +600,13 @@ function main(): void {
 // В режиме самопроверки блокировка не нужна: он не открывает окон и не
 // трогает рабочую базу.
 const isSmokeRun =
-  smokeReportPath !== undefined ||
-  catalogReportPath !== undefined ||
-  timerReportPath !== undefined ||
-  rendererReportPath !== undefined;
+  !demoMode &&
+  (smokeReportPath !== undefined ||
+    catalogReportPath !== undefined ||
+    timerReportPath !== undefined ||
+    rendererReportPath !== undefined);
 if (!isSmokeRun && !app.requestSingleInstanceLock()) {
+  if (demoMode && process.connected) process.send?.('demo-ready');
   app.quit();
 } else {
   main();

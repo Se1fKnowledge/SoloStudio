@@ -9,6 +9,7 @@ import { planningChecks } from './planning.smoke';
 import { clientChecks } from './clients.smoke';
 import { navigationChecks } from './navigation.smoke';
 import { timerPlanChecks } from './timer-plan.smoke';
+import { checkDemoLaunch } from '../demo/smoke';
 import { workSessions } from './schema';
 import { and, eq, gte, isNotNull, lte, sql } from 'drizzle-orm';
 import * as catalog from '../services/catalog';
@@ -1775,6 +1776,7 @@ export async function runRendererSmokeTest(
       report.clients = await clientChecks(window);
       report.navigation = await navigationChecks(window);
       report.timerSetup = await timerPlanChecks(window);
+      report.demo = await checkDemoLaunch(window);
     }
 
 

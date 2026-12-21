@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { demoMode } from '../demo/launch';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -17,7 +18,7 @@ let connection: Database.Database | null = null;
  * приложением: установка в Program Files или /opt не даёт прав на запись.
  */
 export function databaseFile(): string {
-  return join(app.getPath('userData'), 'solostudio.db');
+  return demoMode ? ':memory:' : join(app.getPath('userData'), 'solostudio.db');
 }
 
 /**
@@ -45,7 +46,7 @@ export function openDatabase(): Db {
   if (db) return db;
 
   const file = databaseFile();
-  mkdirSync(dirname(file), { recursive: true });
+  if (!demoMode) mkdirSync(dirname(file), { recursive: true });
 
   connection = new Database(file);
   // WAL ускоряет чтение во время записи и переживает аварийное завершение.
@@ -83,6 +84,24 @@ export function closeDatabase(): void {
   connection?.close();
   connection = null;
   db = null;
+}
+
+// Если при заполнении что-то пошло не так, прежнее демо остаётся доступно.
+export function replaceDemoDatabase(fill: () => void): void {
+  if (!demoMode) throw new Error('Сброс доступен только в деморежиме');
+  const previous = { db, connection };
+  db = null;
+  connection = null;
+  try {
+    openDatabase();
+    rawConnection().transaction(fill)();
+  } catch (error) {
+    closeDatabase();
+    db = previous.db;
+    connection = previous.connection;
+    throw error;
+  }
+  previous.connection?.close();
 }
 
 export { schema };

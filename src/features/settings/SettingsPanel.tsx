@@ -3,6 +3,7 @@ import { Field, inputClass, primaryButton } from '@shared/ui/Field';
 import { CURRENCY_CODES, parseMinor, toInputValue } from '@shared/money';
 import type { AppSettings } from '@shared/ipc-api';
 import { useTimer } from '../../store/timer';
+import { OpenDemo } from '../demo/DemoWorkspace';
 import { AppearanceSection, BackupSection } from './AppearanceSection';
 
 /**
@@ -12,7 +13,7 @@ import { AppearanceSection, BackupSection } from './AppearanceSection';
  * означает «не следить»: навязывать слежку за простоем нельзя, у кого-то
  * работа состоит из чтения и обдумывания без касания клавиатуры.
  */
-export function SettingsPanel(): ReactElement {
+export function SettingsPanel({ demo = false }: { demo?: boolean }): ReactElement {
   const { settings } = useTimer();
 
   if (settings === null) {
@@ -21,10 +22,10 @@ export function SettingsPanel(): ReactElement {
   // Форма заводится из уже загруженных настроек и передаётся внутрь: иначе
   // пришлось бы переписывать поля из эффекта, а это лишняя перерисовка и
   // риск затереть то, что человек уже начал править.
-  return <SettingsForm settings={settings} />;
+  return <SettingsForm settings={settings} demo={demo} />;
 }
 
-function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
+function SettingsForm({ settings, demo }: { settings: AppSettings; demo: boolean }): ReactElement {
   const { saveSettings, busy, error } = useTimer();
 
   const [idle, setIdle] = useState(() => String(settings.idlePauseMinutes));
@@ -205,6 +206,16 @@ function SettingsForm({ settings }: { settings: AppSettings }): ReactElement {
         <div className="settings-side">
           <AppearanceSection />
           <BackupSection />
+          {!demo && (
+            <section className="mt-4 rounded-app border border-line bg-surface p-5">
+              <h2 className="font-semibold">Знакомство с SoloStudio</h2>
+              <p className="my-3 text-sm text-ink-2">
+                Посмотрите, как устроена работа студии с шестью клиентами. В отдельном окне можно
+                менять примеры и пробовать функции. Ваши данные останутся в этом окне.
+              </p>
+              <OpenDemo />
+            </section>
+          )}
         </div>
       </div>
     </div>

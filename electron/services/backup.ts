@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { demoMode } from '../demo/launch';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { splitLegacyTags } from '../db/tag-scopes';
@@ -26,18 +27,29 @@ import type { BackupSummary, TimerPlan } from '../../src/shared/ipc-api';
  */
 
 const FORMAT = 'solostudio-backup';
+// Отдельный формат сохраняет защиту от импорта учебных данных и в прежних версиях.
+const DEMO_FORMAT = 'solostudio-demo-backup';
 const FORMAT_VERSION = 1;
 /** Таблица учёта миграций принадлежит drizzle и в копию не входит. */
 const SERVICE_TABLES = new Set(['__drizzle_migrations']);
 
 interface BackupFile {
-  format: typeof FORMAT;
+  format: typeof FORMAT | typeof DEMO_FORMAT;
   formatVersion: number;
   appVersion: string;
   /** Сколько миграций было применено к базе — версия схемы. */
   schema: number;
   exportedAt: string;
   tables: Record<string, Record<string, unknown>[]>;
+}
+
+function checkBackupMode(file: Partial<BackupFile>): void {
+  if ((file.format === DEMO_FORMAT) !== demoMode)
+    throw new Error(
+      demoMode
+        ? 'В деморежиме можно открыть только копию учебных данных.'
+        : 'Это копия деморежима. Откройте её в окне деморежима.'
+    );
 }
 
 function client() {
@@ -76,7 +88,7 @@ export function buildBackup(): BackupFile {
     tables[table] = client().prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
   }
   return {
-    format: FORMAT,
+    format: demoMode ? DEMO_FORMAT : FORMAT,
     formatVersion: FORMAT_VERSION,
     appVersion: app.getVersion(),
     schema: schemaVersion(),
@@ -149,9 +161,14 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
     throw new Error('Файл не похож на резервную копию SoloStudio: это не JSON');
   }
   const backup = data as Partial<BackupFile> | null;
-  if (backup === null || typeof backup !== 'object' || backup.format !== FORMAT) {
+  if (
+    backup === null ||
+    typeof backup !== 'object' ||
+    (backup.format !== FORMAT && backup.format !== DEMO_FORMAT)
+  ) {
     throw new Error('Это не резервная копия SoloStudio');
   }
+  checkBackupMode(backup);
   if (backup.formatVersion !== FORMAT_VERSION) {
     throw new Error(`Неизвестная версия формата копии: ${String(backup.formatVersion)}`);
   }
@@ -266,8 +283,9 @@ export function snapshotDatabase(): string {
  */
 export function importBackup(backup: BackupFile): { snapshot: string } {
   const sqlite = client();
+  checkBackupMode(backup);
   validateTimerRuns(backup);
-  const snapshot = snapshotDatabase();
+  const snapshot = demoMode ? '' : snapshotDatabase();
   const tables = userTables();
 
   sqlite.pragma('foreign_keys = OFF');

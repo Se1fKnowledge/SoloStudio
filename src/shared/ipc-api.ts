@@ -15,6 +15,7 @@ export type { ResolvedTheme, ThemeInfo };
 
 /** Сведения о запущенном приложении — для диагностики и раздела «О программе». */
 export interface AppInfo {
+  demo: boolean;
   appVersion: string;
   electron: string;
   chrome: string;
@@ -742,6 +743,11 @@ export type RecoveryAction = 'continue' | 'close' | 'discard';
 /** То, что доступно в интерфейсе как window.solostudio. */
 export interface SoloStudioApi {
   getAppInfo(): Promise<AppInfo>;
+  demo: {
+    open(): Promise<void>;
+    reset(): Promise<void>;
+    exit(): Promise<void>;
+  };
   clients: {
     list(): Promise<ClientRow[]>;
     create(input: ClientInput): Promise<ClientRow>;
@@ -872,6 +878,9 @@ export interface SoloStudioApi {
 /** Имена каналов IPC. Задаются здесь один раз, чтобы не расходились. */
 export const IPC = {
   appInfo: 'app:info',
+  demoOpen: 'demo:open',
+  demoReset: 'demo:reset',
+  demoExit: 'demo:exit',
 
   clientsList: 'clients:list',
   clientsCreate: 'clients:create',

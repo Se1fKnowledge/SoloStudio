@@ -68,6 +68,12 @@ import {
 const api: SoloStudioApi = {
   getAppInfo: () => ipcRenderer.invoke(IPC.appInfo) as Promise<AppInfo>,
 
+  demo: {
+    open: () => ipcRenderer.invoke(IPC.demoOpen) as Promise<void>,
+    reset: () => ipcRenderer.invoke(IPC.demoReset) as Promise<void>,
+    exit: () => ipcRenderer.invoke(IPC.demoExit) as Promise<void>
+  },
+
   clients: {
     list: () => ipcRenderer.invoke(IPC.clientsList) as Promise<ClientRow[]>,
     create: (input: ClientInput) =>

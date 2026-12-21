@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Icon } from '@shared/ui/Icon';
-import { currentZone, humanDay, weekdayShort } from '@shared/dates';
+import { addDays, currentZone, dayKey, humanDay, startOfWeek, weekdayShort } from '@shared/dates';
 import { timerDisplay } from '@shared/timer-plan';
 import { useNow, useToday } from '@/clock';
 import { useTimer } from './store/timer';
@@ -15,6 +15,7 @@ import { ReportsPage } from './features/reports/ReportsPage';
 import { TasksPage } from './features/tasks/TasksPage';
 import { TimerPage } from './features/timer/TimerPage';
 import { PlanPage } from './features/plan/PlanPage';
+import { DemoWorkspace, OpenDemo } from './features/demo/DemoWorkspace';
 import { SettingsPanel } from './features/settings/SettingsPanel';
 
 /**
@@ -47,7 +48,7 @@ export function App(): ReactElement {
 
   useEffect(() => {
     if (bridgeMissing) return;
-    void bootstrap();
+    const ready = bootstrap();
     // Выбранная тема (БП7). До ответа окно показывает системную — её задают
     // значения по умолчанию в theme.css, так что пустого кадра не бывает.
     api()
@@ -58,7 +59,16 @@ export function App(): ReactElement {
       });
     api()
       .getAppInfo()
-      .then(setInfo)
+      .then(async (data) => {
+        setInfo(data);
+        if (data.demo) {
+          document.title = 'SoloStudio · Деморежим';
+          setTab('tasks');
+          // В начале недели текущая сетка ещё почти пуста.
+          await ready;
+          await useTimer.getState().setWeek(addDays(startOfWeek(dayKey(Date.now())), -7));
+        }
+      })
       .catch(() => {
         // Сведения о среде справочные: без них приложение работает.
       });
@@ -80,7 +90,7 @@ export function App(): ReactElement {
     );
   }
 
-  return (
+  const workspace = (
     <div className="workspace">
       <aside className="sidebar">
         <div className="brand">
@@ -110,6 +120,7 @@ export function App(): ReactElement {
             </button>
           ))}
         </nav>
+        {info && !info.demo && <OpenDemo compact />}
         {info && <span className="version">SoloStudio · {info.appVersion}</span>}
       </aside>
       <main className="workspace-main">
@@ -136,11 +147,12 @@ export function App(): ReactElement {
         {tab === 'projects' && <ProjectsPage />}
         {tab === 'finance' && <FinancePage />}
         {tab === 'reports' && <ReportsPage />}
-        {tab === 'settings' && <SettingsPanel />}
+        {tab === 'settings' && <SettingsPanel demo={info?.demo} />}
         <RecoveryDialog />
       </main>
     </div>
   );
+  return info?.demo ? <DemoWorkspace onNavigate={setTab}>{workspace}</DemoWorkspace> : workspace;
 }
 
 function ActiveClock({ onOpen }: { onOpen: () => void }): ReactElement | null {
