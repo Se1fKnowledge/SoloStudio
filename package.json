@@ -1,7 +1,7 @@
 {
   "name": "solostudio-preview",
   "productName": "SoloStudio Preview",
-  "version": "1.1.0-preview.2",
+  "version": "1.1.0-preview.3",
   "private": true,
   "description": "Локальное рабочее пространство фрилансера: время, задачи, деньги и отчётность клиенту",
   "author": "Малегин Д.А., Ульянов И.Г.",
