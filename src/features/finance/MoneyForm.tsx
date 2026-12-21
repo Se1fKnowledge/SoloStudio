@@ -1,3 +1,4 @@
+import { MoneyInput } from '@shared/ui/MoneyInput';
 import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
@@ -121,10 +122,10 @@ export function MoneyForm({
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Сумма">
-            <input
-              className={inputClass}
+            <MoneyInput
+              code={projects.find((p) => p.id === projectId)?.currency ?? row?.currency}
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={setAmount}
               autoFocus={!isExpense}
             />
           </Field>

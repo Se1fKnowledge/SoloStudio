@@ -1,3 +1,4 @@
+import { MoneyInput } from '@shared/ui/MoneyInput';
 import { DateField } from '@shared/ui/Calendar';
 import { useState, type ReactElement } from 'react';
 import { Modal } from '@shared/ui/Modal';
@@ -47,6 +48,7 @@ export function SessionForm({
   const [target, setTarget] = useState<Target>(() =>
     initial === null ? NO_TARGET : { taskId: initial.taskId, projectId: initial.projectId }
   );
+  const defaultCurrency = useTimer((state) => state.settings?.defaultCurrency);
   const options = useTimeTargets();
   const fixedTask = fixedTarget(options, target.taskId);
   // При правке старого отрезка сохраняется его снимок, пока не сменили задачу.
@@ -228,10 +230,16 @@ export function SessionForm({
         ) : (
           <>
             <Field label="Стоимость" hint="пусто — посчитать из времени и ставки">
-              <input
-                className={inputClass}
+              <MoneyInput
+                code={
+                  sameTask
+                    ? initial.currency
+                    : (options.tasks.find((t) => t.id === target.taskId)?.currency ??
+                      options.projects.find((p) => p.id === target.projectId)?.currency ??
+                      defaultCurrency)
+                }
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={setAmount}
               />
             </Field>
 

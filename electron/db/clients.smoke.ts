@@ -125,7 +125,7 @@ export async function clientChecks(window: BrowserWindow) {
       ['phone', '+7 (900) 000-00-00', 'tel:+79000000000'],
       ['email', 'team@example.com', 'mailto:team@example.com'],
       ['telegram', '@north_design', 'https://t.me/north_design'],
-      ['whatsapp', '+7 900 000 00 01', 'https://wa.me/79000000001'],
+      ['whatsapp', '+7 (900) 000-00-01', 'https://wa.me/79000000001'],
       ['instagram', '@north.design', 'https://instagram.com/north.design'],
       ['other', 'Координатор Анна', null]
     ];

@@ -95,6 +95,7 @@ export const projects = sqliteTable(
     /** Согласованный бюджет — для полосы «Budget progress» на дашборде. */
     budgetMinor: integer('budget_minor'),
     plannedMinutes: integer('planned_minutes'),
+    pausedAt: integer('paused_at'),
     startsOn: text('starts_on'),
     endsOn: text('ends_on'),
     isFavourite: integer('is_favourite').notNull().default(0),

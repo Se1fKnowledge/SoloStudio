@@ -1,3 +1,4 @@
+import { MoneyInput } from '@shared/ui/MoneyInput';
 import { useState, type ReactElement } from 'react';
 import { Field, inputClass, primaryButton } from '@shared/ui/Field';
 import { CURRENCY_CODES, parseMinor, toInputValue } from '@shared/money';
@@ -167,11 +168,7 @@ function SettingsForm({ settings, demo }: { settings: AppSettings; demo: boolean
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="Ставка по умолчанию за час" hint="применяется, если у проекта не задана">
-              <input
-                className={inputClass}
-                value={rate}
-                onChange={(event) => setRate(event.target.value)}
-              />
+              <MoneyInput code={currency} value={rate} onChange={setRate} />
             </Field>
             <Field label="Валюта по умолчанию">
               <select

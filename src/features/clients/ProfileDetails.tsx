@@ -5,6 +5,7 @@ import {
   LINK_CATEGORIES,
   contactRows,
   contactUrl,
+  formatPhone,
   linkRows,
   webUrl
 } from '@shared/client-profile';
@@ -29,7 +30,9 @@ export function ContactChips({ client }: { client: ClientRow }): ReactElement | 
             </span>
             <span className="sr-only">{type} </span>
             <span className="select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {contact.value}
+              {contact.type === 'phone' || contact.type === 'whatsapp'
+                ? formatPhone(contact.value)
+                : contact.value}
             </span>
           </>
         );

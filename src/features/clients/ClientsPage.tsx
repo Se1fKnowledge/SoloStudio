@@ -16,6 +16,7 @@ import { createScreenState } from '../../store/screenState';
 import { Donut, sliceColour } from '@shared/ui/Charts';
 import { plainButton, primaryButton } from '@shared/ui/Field';
 import { type ActivityRow, type ClientCard, type ClientDetail } from '@shared/ipc-api';
+import { ProjectCardView } from '../projects/ProjectsPage';
 import { ClientForm, ProjectForm } from '../catalog/forms';
 import { assignedTags, TagBadge, TagDots } from '../tags/TagPicker';
 import { FinancePage } from '../finance/FinancePage';
@@ -394,6 +395,8 @@ function ClientCardView({
   onBack: () => void;
 }): ReactElement {
   const { period } = control;
+  const [projectId, openProject] = useState<string | null>(null);
+  const projectPeriod = usePeriodFilter('projects', useToday());
   const [detail, setDetail] = useState<ClientDetail | null>(null);
   const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [newProject, setNewProject] = useState(false);
@@ -426,6 +429,18 @@ function ClientCardView({
     );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю карточку…</p>;
 
+  if (projectId)
+    return (
+      <ProjectCardView
+        id={projectId}
+        backLabel="К клиенту"
+        control={projectPeriod}
+        onBack={() => {
+          openProject(null);
+          reload();
+        }}
+      />
+    );
   const totalAmount = formatTotals(detail.projects.flatMap((project) => project.totals));
   const totalMinutes = detail.projects.reduce((sum, project) => sum + project.minutes, 0);
 
@@ -500,12 +515,14 @@ function ClientCardView({
               <p className="px-4 py-6 text-center text-sm text-ink-3">Проектов пока нет.</p>
             )}
             {detail.projects.map((project) => (
-              <div
+              <button
+                onClick={() => openProject(project.id)}
                 key={project.id}
-                className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0"
+                className="flex w-full items-center gap-3 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2 hover:text-accent last:border-b-0"
               >
                 <span className="min-w-0 flex-1 truncate text-sm">
-                  {project.name}
+                  {project.name}{' '}
+                  {project.pausedAt !== null && <span className="text-xs text-ink-3">отложен</span>}
                   {project.completedAt !== null && (
                     <span className="ml-2 text-xs text-ok">завершён</span>
                   )}
@@ -516,7 +533,8 @@ function ClientCardView({
                 <span className="w-28 text-right font-mono text-sm">
                   {formatTotals(project.totals)}
                 </span>
-              </div>
+                <span aria-hidden>→</span>
+              </button>
             ))}
             <AddRow label="Новый проект" onClick={() => setNewProject(true)} />
           </section>
@@ -538,6 +556,7 @@ function ClientCardView({
       {editing && (
         <ClientForm
           initial={detail}
+          onRemoved={onBack}
           initialTagIds={detail.tags.map((tag) => tag.id)}
           onClose={() => {
             setEditing(false);

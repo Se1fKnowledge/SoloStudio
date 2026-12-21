@@ -102,3 +102,10 @@ export function formatTotals(rows: Money[]): string {
       .join(' · ') || '—'
   );
 }
+
+export function groupMoney(value: string, focused = false): string {
+  const [whole = '', fraction] = value.replace(/\s/g, '').replace('.', ',').split(',');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  if (fraction === undefined || (!focused && !Number(fraction))) return grouped;
+  return grouped + ',' + (focused ? fraction : fraction.padEnd(2, '0'));
+}

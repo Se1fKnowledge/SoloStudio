@@ -27,6 +27,16 @@ export interface AppInfo {
   databaseFile: string;
 }
 
+export type ProjectStatus = 'active' | 'paused' | 'complete';
+export type ArchiveKind = 'client' | 'project' | 'task';
+export interface ArchiveItem {
+  id: string;
+  kind: ArchiveKind;
+  name: string;
+  parent: string;
+  at: number | null;
+  blockedBy: string;
+}
 export type BillingMode = 'hourly' | 'fixed' | 'mixed';
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done';
 export type TaskPriority = 'low' | 'normal' | 'high';
@@ -80,6 +90,7 @@ export interface ProjectRow {
   fixedFeeMinor: number | null;
   budgetMinor: number | null;
   plannedMinutes: number | null;
+  pausedAt: number | null;
   startsOn: string | null;
   endsOn: string | null;
   isFavourite: number;
@@ -526,6 +537,7 @@ export interface ClientDetail extends ClientRow {
     name: string;
     currency: string;
     completedAt: number | null;
+    pausedAt: number | null;
     minutes: number;
     totals: ReportTotal[];
   }[];
@@ -764,6 +776,8 @@ export type RecoveryAction = 'continue' | 'close' | 'discard';
 
 /** То, что доступно в интерфейсе как window.solostudio. */
 export interface SoloStudioApi {
+  archive: { list(): Promise<ArchiveItem[]>; remove(kind: ArchiveKind, id: string): Promise<void> };
+  setProjectStatus(id: string, status: ProjectStatus): Promise<ProjectRow>;
   getAppInfo(): Promise<AppInfo>;
   demo: {
     open(): Promise<void>;
@@ -904,6 +918,9 @@ export const IPC = {
   demoReset: 'demo:reset',
   demoExit: 'demo:exit',
 
+  archiveList: 'archive:list',
+  archiveRemove: 'archive:remove',
+  projectStatus: 'projects:status',
   clientsList: 'clients:list',
   clientsCreate: 'clients:create',
   clientsUpdate: 'clients:update',

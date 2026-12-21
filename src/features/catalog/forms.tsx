@@ -1,3 +1,5 @@
+import { MoneyInput } from '@shared/ui/MoneyInput';
+import { RecordActions } from './Archive';
 import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
@@ -68,6 +70,7 @@ function FormError(): ReactElement | null {
 export function ClientForm({
   initial,
   initialTagIds = [],
+  onRemoved,
   onCreated,
   onClose
 }: {
@@ -75,6 +78,7 @@ export function ClientForm({
   /** Теги клиента приходят снаружи: в строке списка их уже загрузили. */
   initialTagIds?: string[];
   onCreated?: (name: string, tags: string[]) => void;
+  onRemoved?: () => void;
   onClose: () => void;
 }): ReactElement {
   const saveClient = useCatalog((state) => state.saveClient);
@@ -211,9 +215,15 @@ export function ClientForm({
           </Field>
         )}
         <div className={actionsRow + ' items-center'}>
-          <div className="mr-auto">
-            <FormError />
-          </div>
+          {initial && (
+            <RecordActions
+              kind="client"
+              id={initial.id}
+              name={initial.name}
+              onDone={onRemoved ?? onClose}
+            />
+          )}
+          <FormError />
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
@@ -229,12 +239,14 @@ export function ClientForm({
 export function ProjectForm({
   clientId,
   initial,
+  onRemoved,
   onCreated,
   onClose
 }: {
   /** null — проект заводят вне карточки клиента, и его надо выбрать. */
   clientId: string | null;
   initial: (ProjectRow & { tags?: { id: string }[] }) | null;
+  onRemoved?: () => void;
   onCreated?: (name: string, tags: string[]) => void;
   onClose: () => void;
 }): ReactElement {
@@ -369,12 +381,11 @@ export function ProjectForm({
               label={billingMode === 'mixed' ? 'Базовая стоимость' : 'Стоимость проекта'}
               hint="При завершении проекта"
             >
-              <input
-                inputMode="decimal"
-                required={billingMode === 'fixed'}
-                className={inputClass}
+              <MoneyInput
+                code={currency}
                 value={fixedFee}
-                onChange={(e) => setFixedFee(e.target.value)}
+                onChange={setFixedFee}
+                required={billingMode === 'fixed'}
               />
             </Field>
           )}
@@ -393,20 +404,10 @@ export function ProjectForm({
                 label={billingMode === 'mixed' ? 'Ставка за доп. час' : 'Ставка за час'}
                 hint="Если пусто, из настроек"
               >
-                <input
-                  inputMode="decimal"
-                  className={inputClass}
-                  value={rate}
-                  onChange={(e) => setRate(e.target.value)}
-                />
+                <MoneyInput code={currency} value={rate} onChange={setRate} />
               </Field>
               <Field label="Предел бюджета" hint="Общий, без остановки работ">
-                <input
-                  inputMode="decimal"
-                  className={inputClass}
-                  value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
-                />
+                <MoneyInput code={currency} value={budget} onChange={setBudget} />
               </Field>
             </>
           )}
@@ -451,6 +452,14 @@ export function ProjectForm({
 
         <FormError />
         <div className={actionsRow}>
+          {initial && (
+            <RecordActions
+              kind="project"
+              id={initial.id}
+              name={initial.name}
+              onDone={onRemoved ?? onClose}
+            />
+          )}
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>
@@ -701,12 +710,11 @@ export function TaskForm({
                 label={`Цена задачи, ${project.currency}`}
                 hint="Начисляется один раз в «Готово»"
               >
-                <input
-                  required
-                  inputMode="decimal"
-                  className={inputClass}
+                <MoneyInput
+                  code={project.currency}
                   value={fixedPrice}
-                  onChange={(e) => setFixedPrice(e.target.value)}
+                  onChange={setFixedPrice}
+                  required
                 />
               </Field>
             ) : (
@@ -778,6 +786,9 @@ export function TaskForm({
 
         <FormError />
         <div className={actionsRow}>
+          {initial && (
+            <RecordActions kind="task" id={initial.id} name={initial.title} onDone={onClose} />
+          )}
           <button type="button" className={ghostButton} onClick={onClose}>
             Отмена
           </button>

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { openDatabase, rawConnection } from '.';
+import { archiveChecks } from './archive.smoke';
 import { projectBillingChecks } from './project-billing.smoke';
 import { fixedPriceChecks } from './fixed-price.smoke';
 import { planningChecks } from './planning.smoke';
@@ -1816,6 +1817,7 @@ export async function runRendererSmokeTest(
       report.timerSetup = await timerPlanChecks(window);
       report.demo = await checkDemoLaunch(window);
       report.projectBilling = projectBillingChecks();
+      report.archive = archiveChecks();
     }
 
     // Снимок окна: текстовые проверки не покажут, что сетка разъехалась

@@ -39,6 +39,7 @@ import {
   runRendererSmokeTest,
   runTimerSmokeTest
 } from './db/smoke';
+import { archivedItems, deleteItem } from './services/archive';
 import * as catalog from './services/catalog';
 import * as sessions from './services/sessions';
 import * as timer from './services/timer';
@@ -146,7 +147,8 @@ function createWindow(): BrowserWindow {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (demoMode) return { action: 'deny' };
     const target = externalUrl(url);
-    if (target) void shell.openExternal(target).catch(() => console.warn('Не удалось открыть ссылку'));
+    if (target)
+      void shell.openExternal(target).catch(() => console.warn('Не удалось открыть ссылку'));
     return { action: 'deny' };
   });
 
@@ -209,6 +211,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle(IPC.appInfo, () => collectAppInfo());
 
+  ipcMain.handle(IPC.archiveList, archivedItems);
+  ipcMain.handle(IPC.archiveRemove, (_event, kind, id) => deleteItem(kind, id));
+  ipcMain.handle(IPC.projectStatus, (_event, id, status) => overview.setProjectStatus(id, status));
   ipcMain.handle(IPC.clientsList, () => {
     const rows = catalog.listClients();
     // В разработке видно в терминале, что цепочка интерфейс → preload →
@@ -274,11 +279,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.financeRemovePayment, (_event, id: string) => finance.deletePayment(id));
 
   // ── отчёты клиенту (БТ4) ──
-  ipcMain.handle(IPC.reportsBuild, (_event, request: ReportRequest) => reports.buildReport(request));
+  ipcMain.handle(IPC.reportsBuild, (_event, request: ReportRequest) =>
+    reports.buildReport(request)
+  );
   ipcMain.handle(IPC.reportsHtml, (_event, source: ReportSource) =>
     reportHtml(reports.resolveSource(source))
   );
-  ipcMain.handle(IPC.reportsIssue, (_event, request: ReportRequest) => reports.issueReport(request));
+  ipcMain.handle(IPC.reportsIssue, (_event, request: ReportRequest) =>
+    reports.issueReport(request)
+  );
   ipcMain.handle(IPC.reportsList, (_event, projectId: string | null) =>
     reports.listReports(projectId)
   );
@@ -300,7 +309,9 @@ function registerIpcHandlers(): void {
         filters: [EXPORT_FILTERS[format]]
       };
       const choice =
-        owner === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(owner, options);
+        owner === null
+          ? await dialog.showSaveDialog(options)
+          : await dialog.showSaveDialog(owner, options);
       if (choice.canceled || choice.filePath === undefined) return null;
       await writeReportFile(document, format, choice.filePath);
       exportedFiles.add(choice.filePath);
@@ -323,17 +334,17 @@ function registerIpcHandlers(): void {
     billing.listRateHistory(projectId)
   );
 
-  ipcMain.handle(IPC.overviewClients, (_event, period: Period) =>
-    overview.listClientCards(period)
-  );
+  ipcMain.handle(IPC.overviewClients, (_event, period: Period) => overview.listClientCards(period));
   ipcMain.handle(IPC.overviewClient, (_event, id: string, period: Period) =>
     overview.clientDetail(id, period)
   );
   ipcMain.handle(IPC.overviewEarningsByClient, (_event, period: Period) =>
     overview.earningsByClient(period)
   );
-  ipcMain.handle(IPC.overviewActivity, (_event, period: Period, clientId: string | string[] | null) =>
-    overview.activityByDay(period, clientId)
+  ipcMain.handle(
+    IPC.overviewActivity,
+    (_event, period: Period, clientId: string | string[] | null) =>
+      overview.activityByDay(period, clientId)
   );
   ipcMain.handle(IPC.overviewProjects, (_event, period: Period, clientId: string | null) =>
     overview.listProjectCards(period, clientId)
@@ -369,7 +380,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.tagsSave, (_event, scope: TagScope, id: string | null, input: TagInput) =>
     tags.saveTag(scope, id, input)
   );
-  ipcMain.handle(IPC.tagsRemove, (_event, scope: TagScope, id: string) => tags.removeTag(scope, id));
+  ipcMain.handle(IPC.tagsRemove, (_event, scope: TagScope, id: string) =>
+    tags.removeTag(scope, id)
+  );
 
   // ── таймер. Каждая операция возвращает полное состояние ──
   ipcMain.handle(IPC.timerState, () => timerState());
@@ -394,13 +407,10 @@ function registerIpcHandlers(): void {
     timer.discardTimer();
     return timerState();
   });
-  ipcMain.handle(
-    IPC.timerRecovery,
-    (_event, action: RecoveryAction, endedAt: number | null) => {
-      timer.resolveRecovery(action, endedAt ?? undefined);
-      return timerState();
-    }
-  );
+  ipcMain.handle(IPC.timerRecovery, (_event, action: RecoveryAction, endedAt: number | null) => {
+    timer.resolveRecovery(action, endedAt ?? undefined);
+    return timerState();
+  });
 
   // ── учтённые отрезки ──
   ipcMain.handle(IPC.sessionsList, (_event, fromMs: number, toMs: number) =>
@@ -447,7 +457,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Резервная копия SoloStudio', extensions: ['json'] }]
     };
     const choice =
-      owner === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(owner, options);
+      owner === null
+        ? await dialog.showSaveDialog(options)
+        : await dialog.showSaveDialog(owner, options);
     if (choice.canceled || choice.filePath === undefined) return null;
     backup.writeBackup(choice.filePath);
     exportedFiles.add(choice.filePath);
@@ -461,7 +473,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Резервная копия SoloStudio', extensions: ['json'] }]
     };
     const choice =
-      owner === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(owner, options);
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
     const path = choice.filePaths[0];
     pendingImport = null;
     if (choice.canceled || path === undefined) return null;
@@ -564,15 +578,25 @@ function main(): void {
       // соединение открывается до окна — как и в рабочем режиме.
       const workflow = smokePhase === 'workflow';
       const profile = argValue('--user-data-dir=');
-      if (workflow && (!profile || profile !== app.getPath('userData') ||
-          !basename(profile).startsWith('solostudio-renderer-') || existsSync(databaseFile()))) {
+      if (
+        workflow &&
+        (!profile ||
+          profile !== app.getPath('userData') ||
+          !basename(profile).startsWith('solostudio-renderer-') ||
+          existsSync(databaseFile()))
+      ) {
         console.error('Для проверки создания задач нужен новый временный профиль.');
         app.exit(1);
         return;
       }
       openDatabase();
       setTimeZone(getSettings().timeZone);
-      const ok = await runRendererSmokeTest(rendererReportPath, rendererShotPath, rendererShotTab, workflow);
+      const ok = await runRendererSmokeTest(
+        rendererReportPath,
+        rendererShotPath,
+        rendererShotTab,
+        workflow
+      );
       app.exit(ok ? 0 : 1);
       return;
     }

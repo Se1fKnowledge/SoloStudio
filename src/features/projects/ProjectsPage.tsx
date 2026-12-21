@@ -86,8 +86,7 @@ export function ProjectsPage(): ReactElement {
   const visible = cards.filter(
     (card) =>
       (!tagId || card.tags.some((tag) => tag.id === tagId)) &&
-      (!filter.completion ||
-        (card.completedAt === null ? 'active' : 'complete') === filter.completion) &&
+      (!filter.completion || statusOf(card) === filter.completion) &&
       [card.name, card.clientName].some((text) => text.toLocaleLowerCase().includes(search))
   );
 
@@ -119,6 +118,7 @@ export function ProjectsPage(): ReactElement {
           >
             <option value="">все проекты</option>
             <option value="active">в работе</option>
+            <option value="paused">отложенные</option>
             <option value="complete">завершённые</option>
           </select>
           {!!tags.length && (
@@ -174,7 +174,10 @@ export function ProjectsPage(): ReactElement {
             >
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">
-                  <TagDots tags={card.tags} /> {card.name}
+                  {card.name}
+                  {card.pausedAt !== null && (
+                    <span className="ml-2 text-xs text-ink-3">отложен</span>
+                  )}
                   {card.completedAt !== null && (
                     <span className="ml-2 text-[11px] text-ok">завершён</span>
                   )}
@@ -182,6 +185,13 @@ export function ProjectsPage(): ReactElement {
                 <span className="block text-[11px] text-ink-3">
                   Задач: {card.tasksCount} · {BILLING_MODE_RU[card.billingMode]}
                 </span>
+                {!!card.tags.length && (
+                  <span className="mt-1 flex flex-wrap gap-1">
+                    {card.tags.map((tag) => (
+                      <TagBadge key={tag.id} tag={tag} />
+                    ))}
+                  </span>
+                )}
                 <ProjectAlerts project={card} />
               </span>
               <span className="truncate text-sm text-ink-2">{card.clientName}</span>
@@ -248,12 +258,21 @@ const INNER_TABS: { id: Inner; label: string }[] = [
   { id: 'money', label: 'Деньги' }
 ];
 
-function ProjectCardView({
+function statusOf(project: Pick<ProjectCard, 'completedAt' | 'pausedAt'>) {
+  return project.completedAt !== null
+    ? 'complete'
+    : project.pausedAt !== null
+      ? 'paused'
+      : 'active';
+}
+export function ProjectCardView({
+  backLabel = 'К списку',
   id,
   control,
   onBack
 }: {
   id: string;
+  backLabel?: string;
   control: PeriodFilter;
   onBack: () => void;
 }): ReactElement {
@@ -295,7 +314,7 @@ function ProjectCardView({
         <button className={plainButton} onClick={reload}>
           Повторить
         </button>{' '}
-        <BackButton label="К списку" onClick={onBack} />
+        <BackButton label={backLabel} onClick={onBack} />
       </p>
     );
   if (detail === null) return <p className="text-sm text-ink-3">Загружаю проект…</p>;
@@ -303,7 +322,7 @@ function ProjectCardView({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <BackButton label="К списку" onClick={onBack} />
+        <BackButton label={backLabel} onClick={onBack} />
         <span className="text-sm font-medium">{detail.name}</span>
         <EditButton label="Изменить проект" onClick={() => setEditing(true)} />
         <span className="text-xs text-ink-3">{detail.clientName}</span>
@@ -331,16 +350,35 @@ function ProjectCardView({
           {(tab === 'overview' || tab === 'tasks' || tab === 'dashboard') && (
             <PeriodToolbar control={control} compact allowAll />
           )}
-          <button
-            className={smallButton}
-            onClick={() => {
-              void api()
-                .overview.setProjectCompleted(id, detail.completedAt === null)
-                .then(reload);
-            }}
-          >
-            {detail.completedAt === null ? 'завершить' : 'вернуть в работу'}
-          </button>
+          <label className="flex items-center gap-2 text-xs text-ink-2">
+            Статус
+            <select
+              aria-label="Статус проекта"
+              className="rounded-lg border border-line bg-surface px-2 py-2 text-sm text-ink"
+              value={statusOf(detail)}
+              onChange={(event) => {
+                const status = event.target.value as import('@shared/ipc-api').ProjectStatus;
+                if (
+                  detail.fixedFeeMinor &&
+                  (status === 'complete' || detail.completedAt !== null) &&
+                  !window.confirm(
+                    (status === 'complete' ? 'Начислить ' : 'Снять начисление ') +
+                      formatMinor(detail.fixedFeeMinor, detail.currency) +
+                      ' за проект? Платежи и выданные отчёты сохранятся.'
+                  )
+                )
+                  return;
+                void api()
+                  .setProjectStatus(id, status)
+                  .then(reload)
+                  .catch(() => setProblem(true));
+              }}
+            >
+              <option value="active">В работе</option>
+              <option value="paused">Отложен</option>
+              <option value="complete">Завершён</option>
+            </select>
+          </label>
           {detail.billingMode !== 'fixed' && (
             <button className={smallButton} onClick={() => setRateForm(true)}>
               сменить тариф
@@ -476,6 +514,7 @@ function ProjectCardView({
         <ProjectForm
           clientId={detail.clientId}
           initial={detail}
+          onRemoved={onBack}
           onClose={() => {
             setEditing(false);
             reload();

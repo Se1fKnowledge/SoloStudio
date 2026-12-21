@@ -8,6 +8,8 @@ import { RecoveryDialog } from './features/timer/RecoveryDialog';
 import { api, hasBridge } from '@/api';
 import type { AppInfo } from '@shared/ipc-api';
 import { applyTheme } from '@shared/themes';
+import { HelpPage, GettingStarted } from './features/Help';
+import { ArchivePage } from './features/catalog/Archive';
 import { ClientsPage } from './features/clients/ClientsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 import { FinancePage } from './features/finance/FinancePage';
@@ -25,7 +27,17 @@ import { SettingsPanel } from './features/settings/SettingsPanel';
  * Экраны: учёт времени, задачи (доской или списком), таймлайн планирования,
  * клиенты и проекты со своими сводками, деньги, отчёты клиенту, настройки.
  */
-type Tab = 'timer' | 'tasks' | 'plan' | 'clients' | 'projects' | 'finance' | 'reports' | 'settings';
+type Tab =
+  | 'timer'
+  | 'tasks'
+  | 'plan'
+  | 'clients'
+  | 'projects'
+  | 'finance'
+  | 'reports'
+  | 'archive'
+  | 'help'
+  | 'settings';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'timer', label: 'Время' },
@@ -35,6 +47,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'projects', label: 'Проекты' },
   { id: 'finance', label: 'Деньги' },
   { id: 'reports', label: 'Отчёты' },
+  { id: 'archive', label: 'Архив' },
+  { id: 'help', label: 'Помощь' },
   { id: 'settings', label: 'Настройки' }
 ];
 
@@ -140,6 +154,8 @@ export function App(): ReactElement {
             {zone === 'system' || !zone ? currentZone() : zone}
           </button>
         </header>
+        {tab === 'timer' && info && !info.demo && <GettingStarted go={setTab} />}
+        {tab === 'help' && <HelpPage go={setTab} demo={!!info?.demo} />}
         {tab === 'timer' && <TimerPage />}
         {tab === 'tasks' && <TasksPage />}
         {tab === 'plan' && <PlanPage />}
@@ -147,6 +163,7 @@ export function App(): ReactElement {
         {tab === 'projects' && <ProjectsPage />}
         {tab === 'finance' && <FinancePage />}
         {tab === 'reports' && <ReportsPage />}
+        {tab === 'archive' && <ArchivePage />}
         {tab === 'settings' && <SettingsPanel demo={info?.demo} />}
         <RecoveryDialog />
       </main>

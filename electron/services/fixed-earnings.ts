@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, isNull, lte, ne, notExists, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, lte, ne, notExists, sql } from 'drizzle-orm';
 import { openDatabase } from '../db';
 import { projects, tasks, workSessions } from '../db/schema';
 
@@ -37,7 +37,7 @@ export function fixedTaskEarnings(from: number, to: number, projectIds: string[]
     .where(
       and(
         projectIds === null ? undefined : inArray(tasks.projectId, projectIds),
-        isNull(tasks.archivedAt),
+        // Архив меняет видимость задачи, сохраняя заработанное.
         ne(projects.billingMode, 'fixed'),
         eq(tasks.includedInFee, 0),
         eq(tasks.isBillable, 1),

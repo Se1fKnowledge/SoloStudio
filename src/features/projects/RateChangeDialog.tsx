@@ -1,3 +1,4 @@
+import { MoneyInput } from '@shared/ui/MoneyInput';
 import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
 import { api } from '@/api';
@@ -91,7 +92,7 @@ export function RateChangeDialog({
               : `сейчас ${formatMinor(project.rateMinorPerHour, project.currency)}/ч`
           }
         >
-          <input className={inputClass} value={rate} onChange={(e) => setRate(e.target.value)} autoFocus />
+          <MoneyInput code={project.currency} value={rate} onChange={setRate} autoFocus />
         </Field>
         <Field label="Действует с" hint="дата попадёт в историю ставок">
           <DateField label="Тариф действует с" value={effectiveFrom} onChange={setEffectiveFrom} />
@@ -140,7 +141,11 @@ export function RateChangeDialog({
             <p className="mt-1 font-mono">
               {formatMinor(preview.beforeMinor, preview.currency)} →{' '}
               {formatMinor(preview.afterMinor, preview.currency)}
-              <span className={difference === 0 ? 'text-ink-3' : difference > 0 ? 'text-ok' : 'text-warn'}>
+              <span
+                className={
+                  difference === 0 ? 'text-ink-3' : difference > 0 ? 'text-ok' : 'text-warn'
+                }
+              >
                 {difference === 0
                   ? ' (без изменений)'
                   : ` (${difference > 0 ? '+' : '−'}${formatMinor(Math.abs(difference), preview.currency)})`}
@@ -148,7 +153,8 @@ export function RateChangeDialog({
             </p>
             {preview.skippedFixed > 0 && (
               <p className="mt-2 text-xs text-ink-3">
-                Отрезки с фиксированной ценой задачи исключены из пересчёта ({preview.skippedFixed}).
+                Отрезки с фиксированной ценой задачи исключены из пересчёта ({preview.skippedFixed}
+                ).
               </p>
             )}
             {(preview.skippedInvoiced > 0 || preview.skippedManual > 0) && (
@@ -156,7 +162,9 @@ export function RateChangeDialog({
                 Не трогаем:
                 {preview.skippedInvoiced > 0 && ` ${preview.skippedInvoiced} в выданном отчёте`}
                 {preview.skippedInvoiced > 0 && preview.skippedManual > 0 && ','}
-                {preview.skippedManual > 0 && ` ${preview.skippedManual} со стоимостью, заданной вручную`}.
+                {preview.skippedManual > 0 &&
+                  ` ${preview.skippedManual} со стоимостью, заданной вручную`}
+                .
               </p>
             )}
           </>

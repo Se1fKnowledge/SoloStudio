@@ -171,6 +171,8 @@ export async function runDemoChecks(
       projects: 'Проекты',
       finance: 'Деньги',
       reports: 'Отчёты',
+      help: 'Помощь',
+      archive: 'Архив',
       settings: 'Настройки'
     })) {
       await run(`document.querySelector('nav [aria-label="${label}"]').click()`);

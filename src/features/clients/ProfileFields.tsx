@@ -3,6 +3,7 @@ import {
   CONTACT_TYPES,
   LINK_CATEGORIES,
   contactError,
+  formatPhone,
   resourceErrors,
   type ClientContact,
   type ClientResource
@@ -86,6 +87,17 @@ export function ContactFields({
             ref={(field) => field?.setCustomValidity(contactError(row))}
             className={inputClass + ' scroll-my-24 user-invalid:border-danger'}
             aria-label={'Контакт ' + (i + 1)}
+            type={
+              row.type === 'email'
+                ? 'email'
+                : row.type === 'phone' || row.type === 'whatsapp'
+                  ? 'tel'
+                  : 'text'
+            }
+            onBlur={(e) => {
+              if (row.type === 'phone' || row.type === 'whatsapp')
+                edit(i, { value: formatPhone(e.target.value) });
+            }}
             value={row.value}
             placeholder={examples[row.type]}
             onChange={(e) => edit(i, { value: e.target.value })}

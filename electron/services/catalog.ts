@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
+import { checkArchive } from './archive';
 import { taskPayment } from '../../src/shared/project-billing';
 import {
   clients,
@@ -156,6 +157,7 @@ export function updateClientNote(id: string, note: string): string {
 }
 
 export function setClientArchived(id: string, archived: boolean): ClientRow {
+  checkArchive('client', id, archived);
   const db = openDatabase();
   db.update(clients)
     .set({ archivedAt: archived ? Date.now() : null })
@@ -265,6 +267,7 @@ export function updateProject(id: string, input: ProjectInput): ProjectRow {
 }
 
 export function setProjectArchived(id: string, archived: boolean): ProjectRow {
+  checkArchive('project', id, archived);
   const db = openDatabase();
   db.update(projects)
     .set({ archivedAt: archived ? Date.now() : null })
@@ -382,6 +385,7 @@ export function updateTask(id: string, input: TaskInput): TaskRow {
 }
 
 export function setTaskArchived(id: string, archived: boolean): TaskRow {
+  checkArchive('task', id, archived);
   const db = openDatabase();
   db.update(tasks)
     .set({ archivedAt: archived ? Date.now() : null })

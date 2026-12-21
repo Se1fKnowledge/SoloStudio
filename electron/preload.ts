@@ -74,13 +74,19 @@ const api: SoloStudioApi = {
     exit: () => ipcRenderer.invoke(IPC.demoExit) as Promise<void>
   },
 
+  archive: {
+    list: () => ipcRenderer.invoke(IPC.archiveList),
+    remove: (kind, id) => ipcRenderer.invoke(IPC.archiveRemove, kind, id)
+  },
+  setProjectStatus: (id, status) => ipcRenderer.invoke(IPC.projectStatus, id, status),
   clients: {
     list: () => ipcRenderer.invoke(IPC.clientsList) as Promise<ClientRow[]>,
     create: (input: ClientInput) =>
       ipcRenderer.invoke(IPC.clientsCreate, input) as Promise<ClientRow>,
     update: (id: string, input: ClientInput) =>
       ipcRenderer.invoke(IPC.clientsUpdate, id, input) as Promise<ClientRow>,
-    updateNote: (id, note) => ipcRenderer.invoke(IPC.clientsUpdateNote, id, note) as Promise<string>,
+    updateNote: (id, note) =>
+      ipcRenderer.invoke(IPC.clientsUpdateNote, id, note) as Promise<string>,
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.clientsArchive, id, archived) as Promise<ClientRow>
   },
@@ -98,8 +104,7 @@ const api: SoloStudioApi = {
   },
 
   tasks: {
-    list: (projectId: string) =>
-      ipcRenderer.invoke(IPC.tasksList, projectId) as Promise<TaskRow[]>,
+    list: (projectId: string) => ipcRenderer.invoke(IPC.tasksList, projectId) as Promise<TaskRow[]>,
     create: (input: TaskInput) => ipcRenderer.invoke(IPC.tasksCreate, input) as Promise<TaskRow>,
     update: (id: string, input: TaskInput) =>
       ipcRenderer.invoke(IPC.tasksUpdate, id, input) as Promise<TaskRow>,
@@ -123,8 +128,7 @@ const api: SoloStudioApi = {
       ipcRenderer.invoke(IPC.financeRemoveExpense, id) as Promise<void>,
     savePayment: (id: string | null, input: MoneyInput) =>
       ipcRenderer.invoke(IPC.financeSavePayment, id, input) as Promise<PaymentRow>,
-    removePayment: (id: string) =>
-      ipcRenderer.invoke(IPC.financeRemovePayment, id) as Promise<void>
+    removePayment: (id: string) => ipcRenderer.invoke(IPC.financeRemovePayment, id) as Promise<void>
   },
 
   reports: {
@@ -135,7 +139,8 @@ const api: SoloStudioApi = {
       ipcRenderer.invoke(IPC.reportsIssue, request) as Promise<ReportDocument>,
     list: (projectId: string | null) =>
       ipcRenderer.invoke(IPC.reportsList, projectId) as Promise<ReportListRow[]>,
-    get: (reportId: string) => ipcRenderer.invoke(IPC.reportsGet, reportId) as Promise<ReportDocument>,
+    get: (reportId: string) =>
+      ipcRenderer.invoke(IPC.reportsGet, reportId) as Promise<ReportDocument>,
     revoke: (reportId: string) => ipcRenderer.invoke(IPC.reportsRevoke, reportId) as Promise<void>,
     export: (source: ReportSource, format: ReportFormat) =>
       ipcRenderer.invoke(IPC.reportsExport, source, format) as Promise<string | null>,
@@ -178,7 +183,8 @@ const api: SoloStudioApi = {
   },
 
   board: {
-    list: (filter: BoardFilter) => ipcRenderer.invoke(IPC.boardList, filter) as Promise<BoardCard[]>,
+    list: (filter: BoardFilter) =>
+      ipcRenderer.invoke(IPC.boardList, filter) as Promise<BoardCard[]>,
     move: (id: string, status: TaskStatus, index: number) =>
       ipcRenderer.invoke(IPC.boardMove, id, status, index) as Promise<void>,
     setBillable: (id: string, isBillable: boolean) =>

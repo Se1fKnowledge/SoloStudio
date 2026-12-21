@@ -128,3 +128,10 @@ export function clientEarnings(cards: ClientCard[]): EarningSlice[] {
     )
     .sort((a, b) => b.amountMinor - a.amountMinor);
 }
+
+/** Для других стран и коротких номеров оставляем исходную запись. */
+export function formatPhone(value: string): string {
+  const digits = value.replace(/[\s().-]/g, '');
+  const match = /^(?:\+?7|8)(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(digits);
+  return match ? `+7 (${match[1]}) ${match[2]}-${match[3]}-${match[4]}` : value;
+}

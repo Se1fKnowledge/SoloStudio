@@ -202,6 +202,7 @@ export function clientDetail(id: string, period: Period): ClientDetail {
         name: project.name,
         currency: project.currency,
         completedAt: project.completedAt,
+        pausedAt: project.pausedAt,
         minutes: value.minutes,
         totals: value.totals
       };
@@ -476,9 +477,21 @@ export function earningsByTask(projectId: string, period: Period): EarningSlice[
 
 /** Объявить проект завершённым или вернуть в работу. */
 export function setProjectCompleted(id: string, completed: boolean): ProjectRow {
+  return setProjectStatus(id, completed ? 'complete' : 'active');
+}
+export function setProjectStatus(
+  id: string,
+  status: import('../../src/shared/ipc-api').ProjectStatus
+): ProjectRow {
+  if (!['active', 'paused', 'complete'].includes(status))
+    throw new Error('Неизвестный статус проекта');
+  const completed = status === 'complete';
   const db = openDatabase();
   db.update(projects)
-    .set({ completedAt: completed ? sql`coalesce(${projects.completedAt},${Date.now()})` : null })
+    .set({
+      pausedAt: status === 'paused' ? Date.now() : null,
+      completedAt: completed ? sql`coalesce(${projects.completedAt},${Date.now()})` : null
+    })
     .where(eq(projects.id, id))
     .run();
 
