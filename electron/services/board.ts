@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { boardLane, laneKey } from '../../src/shared/boards';
 import { openDatabase } from '../db';
 import { taskStatusFields } from './catalog';
 import { clients, projects, tasks, workSessions } from '../db/schema';
@@ -88,32 +89,47 @@ export function listBoard(filter: BoardFilter): BoardCard[] {
  * колонке единицы, а сплошная нумерация 0..n−1 избавляет от дробных
  * «весов» и от расхождений после нескольких переносов.
  */
-export function moveTask(id: string, status: TaskStatus, index: number): void {
+export function moveTask(id: string, status: TaskStatus, index: number, laneId?: string): void {
   const db = openDatabase();
 
   db.transaction((tx) => {
     const task = tx.select().from(tasks).where(eq(tasks.id, id)).get();
     if (!task) throw new Error('Задача не найдена');
 
-    const from = task.status;
-    tx.update(tasks).set(taskStatusFields(status, task)).where(eq(tasks.id, id)).run();
-
-    renumber(tx, task.projectId, status, id, index);
-    if (from !== status) renumber(tx, task.projectId, from, null, -1);
+    const project = tx.select().from(projects).where(eq(projects.id, task.projectId)).get();
+    if (!project) throw new Error('Проект не найден');
+    const from = laneKey(task);
+    const to = laneId ?? (task.status === status ? from : status);
+    if (boardLane(project.boards, task.boardId, to).status !== status)
+      throw new Error('Статус не соответствует колонке');
+    tx.update(tasks)
+      .set({ ...taskStatusFields(status, task), laneId: to === status ? null : to })
+      .where(eq(tasks.id, id))
+      .run();
+    renumber(tx, task.projectId, task.boardId, to, id, index);
+    if (from !== to) renumber(tx, task.projectId, task.boardId, from, null, -1);
   });
 }
 
 function renumber(
   tx: ReturnType<typeof openDatabase>,
   projectId: string,
-  status: TaskStatus,
+  boardId: string,
+  laneId: string,
   moved: string | null,
   index: number
 ): void {
   const column = tx
     .select()
     .from(tasks)
-    .where(and(eq(tasks.projectId, projectId), eq(tasks.status, status), isNull(tasks.archivedAt)))
+    .where(
+      and(
+        eq(tasks.projectId, projectId),
+        eq(tasks.boardId, boardId),
+        sql`coalesce(${tasks.laneId},${tasks.status})=${laneId}`,
+        isNull(tasks.archivedAt)
+      )
+    )
     .orderBy(asc(tasks.boardOrder), asc(tasks.createdAt))
     .all();
 

@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { openDatabase } from '../db';
+import { boardLane, laneKey } from '../../src/shared/boards';
 import { checkArchive } from './archive';
 import { taskPayment } from '../../src/shared/project-billing';
 import {
@@ -227,6 +228,9 @@ export function createProject(input: ProjectInput): ProjectRow {
     id: newId('prj'),
     clientId: input.clientId,
     ...projectFields(input),
+    boards: [],
+    completedAt: null,
+    pausedAt: null,
     isFavourite: 0,
     createdAt: Date.now(),
     archivedAt: null
@@ -323,7 +327,20 @@ function taskFields(input: TaskInput, project: ProjectRow, previous?: TaskRow) {
   if (input.plannedFrom && input.plannedTo && input.plannedFrom > input.plannedTo) {
     throw new Error('Конец плана раньше начала');
   }
+  const boardId = input.boardId ?? previous?.boardId ?? 'main';
+  const key =
+    input.laneId ??
+    (previous &&
+    previous.boardId === boardId &&
+    previous.status === input.status &&
+    input.laneId === undefined
+      ? laneKey(previous)
+      : input.status);
+  const lane = boardLane(project.boards, boardId, key);
+  if (lane.status !== input.status) throw new Error('Проверьте статус задачи и колонку.');
   return {
+    boardId,
+    laneId: lane.id === lane.status ? null : lane.id,
     title: requireText(input.title, 'название задачи'),
     description: input.description.trim(),
     ...taskStatusFields(input.status, previous),
@@ -349,14 +366,17 @@ export function createTask(input: TaskInput): TaskRow {
   }
   // Новая задача становится последней в своей колонке доски.
   const projectTasks = listTasks(input.projectId);
-  const siblings = projectTasks.filter((task) => task.status === input.status);
+  const fields = taskFields(input, project);
+  const siblings = projectTasks.filter(
+    (task) => task.boardId === fields.boardId && laneKey(task) === laneKey(fields)
+  );
   const boardOrder = siblings.reduce((max, task) => Math.max(max, task.boardOrder), -1) + 1;
   const planOrder = projectTasks.reduce((max, task) => Math.max(max, task.planOrder), -1) + 1;
 
   const row = {
     id: newId('tsk'),
     projectId: input.projectId,
-    ...taskFields(input, project),
+    ...fields,
     boardOrder,
     planOrder,
     createdAt: Date.now(),
@@ -375,8 +395,15 @@ export function updateTask(id: string, input: TaskInput): TaskRow {
   const previous = getTask(id);
   if (previous.projectId !== project.id) throw new Error('У задачи другой проект');
   db.transaction((tx) => {
+    const fields = taskFields(input, project, previous);
+    const changed = fields.boardId !== previous.boardId || laneKey(fields) !== laneKey(previous);
+    const boardOrder = changed
+      ? listTasks(project.id)
+          .filter((t) => t.boardId === fields.boardId && laneKey(t) === laneKey(fields))
+          .reduce((max, row) => Math.max(max, row.boardOrder), -1) + 1
+      : previous.boardOrder;
     tx.update(tasks)
-      .set(taskFields(input, project, previous))
+      .set({ ...fields, boardOrder })
       .where(eq(tasks.id, id))
       .run();
     replaceTags(tx, 'task', id, input.tagIds);
@@ -420,6 +447,7 @@ export function listAllProjects(): ProjectPickerRow[] {
       name: projects.name,
       clientId: projects.clientId,
       billingMode: projects.billingMode,
+      boards: projects.boards,
       currency: projects.currency,
       fixedFeeMinor: projects.fixedFeeMinor,
       startsOn: projects.startsOn,

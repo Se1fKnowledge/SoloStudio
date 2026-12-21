@@ -9,6 +9,6 @@ export function createScreenState<T>(initial: T) {
   const useValues = create<Record<string, T>>(() => ({}));
   return function useScreenState(key = 'global') {
     const value = useValues((values) => values[key] ?? initial);
-    return [value, (next: T) => useValues.setState({ [key]: next })] as const;
+    return [value, (next: T, target = key) => useValues.setState({ [target]: next })] as const;
   };
 }

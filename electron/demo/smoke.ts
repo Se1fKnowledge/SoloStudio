@@ -193,6 +193,24 @@ export async function runDemoChecks(
         );
         await waitFor(`document.querySelector('[aria-label="Расчёты за весь проект"]')`);
         await capture('contract');
+        await run(
+          `[...document.querySelectorAll('main nav button')].find(b=>b.innerText==='Доска').click()`
+        );
+        await waitFor(
+          `document.querySelector('[data-lane="feedback"]')?.innerText.includes('Адаптировать корзину')`
+        );
+        await capture('workflow');
+        await run(`document.querySelector('[aria-label="Настроить доску"]').click()`);
+        await waitFor(`document.querySelector('dialog [aria-label="Название доски"]')`);
+        await capture('editor');
+        await run(`document.querySelector('dialog [aria-label="Закрыть"]').click()`);
+        await run(
+          `[...document.querySelectorAll('main nav button')].find(b=>b.innerText==='Задачи').click()`
+        );
+        await waitFor(
+          `document.querySelector('.task-list [data-lane="feedback"]')?.innerText.includes('Адаптировать корзину')`
+        );
+        await capture('workflow-list');
       }
       if (name === 'clients') {
         await run(`document.querySelector('.catalog-entry button').click()`);
@@ -214,6 +232,14 @@ export async function runDemoChecks(
           await run(`document.querySelector('dialog [aria-label="Закрыть"]').click()`);
           await waitFor(`!document.querySelector('dialog[open]')`);
         }
+        await run(
+          `[...document.querySelectorAll('main button')].find(b=>b.innerText.includes('→')).click()`
+        );
+        await waitFor(`document.querySelector('[aria-label="Статус проекта"]')`);
+        await run(
+          `[...document.querySelectorAll('main button')].find(b=>b.innerText.includes('К клиенту')).click()`
+        );
+        await waitFor(`document.querySelector('a[href$="brand.svg"]')`);
       }
     }
     if (shot) {

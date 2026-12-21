@@ -9,6 +9,8 @@ import { saveExpense, savePayment } from '../services/finance';
 import { newId } from '../services/ids';
 import { issueReport, revokeReport } from '../services/reports';
 import { saveSettings } from '../services/settings';
+import { saveBoard } from '../services/workflow';
+import { defaultBoard } from '../../src/shared/boards';
 import { saveTag } from '../services/tags';
 import { demoMode } from './launch';
 import { portfolio, products } from './projects';
@@ -246,6 +248,17 @@ export function seedDemo(): void {
           channels[clientIndex === 5 || clientIndex === 1 ? 0 : 1]!
         ]
       }).id;
+      if (shop) {
+        const design = defaultBoard();
+        design.lanes[0]!.name = 'Запросы';
+        design.lanes[1]!.name = 'Дизайн';
+        design.lanes[2]!.name = 'Приёмка';
+        design.lanes.splice(2, 0, { id: 'feedback', name: 'У клиента', status: 'review' });
+        saveBoard(projectId, { ...design, name: 'Магазин' });
+      }
+      const support = shop
+        ? saveBoard(projectId, { ...defaultBoard(), id: '', name: 'Поддержка' })
+        : null;
       db.update(s.projects)
         .set({
           createdAt: stamp(from, 8),
@@ -297,6 +310,8 @@ export function seedDemo(): void {
         const plannedTo = cart ? 1 : status === 'review' && clientIndex % 2 === 0 ? 2 : last;
         const taskId = createTask({
           projectId,
+          boardId: support && step === 5 ? support.id : 'main',
+          laneId: cart ? 'feedback' : null,
           title,
           status,
           priority: step === 2 || (step === 3 && shop) ? 'high' : step === 5 ? 'low' : 'normal',

@@ -1,4 +1,5 @@
 import { MoneyInput } from '@shared/ui/MoneyInput';
+import { laneKey, projectBoards } from '@shared/boards';
 import { RecordActions } from './Archive';
 import { DateField } from '@shared/ui/Calendar';
 import { useEffect, useState, type ReactElement } from 'react';
@@ -24,8 +25,6 @@ import {
   BILLING_MODE_RU,
   TASK_PRIORITIES,
   TASK_PRIORITY_RU,
-  TASK_STATUSES,
-  TASK_STATUS_RU,
   type BillingMode,
   type ClientInput,
   type ClientRow,
@@ -486,6 +485,8 @@ export function TaskForm({
   projectId: defaultProject,
   initial,
   defaultStatus = 'todo',
+  defaultBoardId = 'main',
+  defaultLaneId,
   defaultTag,
   allowProjectChoice = false,
   onSaved,
@@ -494,10 +495,13 @@ export function TaskForm({
 }: {
   projectId: string | null;
   defaultStatus?: TaskStatus;
+  defaultBoardId?: string;
+  defaultLaneId?: string;
   defaultTag?: string | null;
   allowProjectChoice?: boolean;
   onCreated?: (task: TaskRow) => void;
   onSaved?: (input: {
+    boardId: string;
     status: TaskStatus;
     plannedFrom: string | null;
     projectId: string;
@@ -544,9 +548,18 @@ export function TaskForm({
   const busy = useCatalog((state) => state.busy);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
-  const [status, setStatus] = useState<TaskStatus>(initial?.status ?? defaultStatus);
+  const [boardId, selectBoard] = useState(initial?.boardId ?? defaultBoardId);
+  const [laneId, selectLane] = useState(
+    initial ? laneKey(initial) : (defaultLaneId ?? defaultStatus)
+  );
   const [priority, setPriority] = useState<TaskPriority>(initial?.priority ?? 'normal');
   const project = projects.find((row) => row.id === projectId);
+  const boards = projectBoards(project?.boards);
+  const board = boards.find((b) => b.id === boardId) ?? boards[0]!;
+  const lane =
+    board.lanes.find((l) => l.id === laneId) ??
+    board.lanes.find((l) => l.id === (initial?.status ?? defaultStatus))!;
+  const status = lane.status;
   const [selection, setSelection] = useState<TaskPayment | null>(null);
   const mode = project?.billingMode ?? 'hourly';
   const choices: TaskPayment[] =
@@ -588,6 +601,8 @@ export function TaskForm({
                   title,
                   description,
                   status,
+                  boardId: board.id,
+                  laneId: lane.id,
                   priority,
                   isBillable,
                   estimateMinutes: estimate.trim() === '' ? null : Number(estimate),
@@ -601,6 +616,7 @@ export function TaskForm({
             () => {
               onSaved?.({
                 status,
+                boardId: board.id,
                 projectId,
                 tagIds,
                 isBillable,
@@ -632,6 +648,8 @@ export function TaskForm({
                 className={inputClass}
                 onChange={(e) => {
                   setProjectId(e.target.value);
+                  selectBoard('main');
+                  selectLane(defaultStatus);
                   setSelection(null);
                   setFixedPrice('');
                 }}
@@ -660,16 +678,36 @@ export function TaskForm({
             </button>
           </div>
         )}
+        {boards.length > 1 && (
+          <Field label="Доска">
+            <select
+              className={inputClass}
+              aria-label="Доска задачи"
+              value={board.id}
+              onChange={(event) => {
+                selectBoard(event.target.value);
+                selectLane(status);
+              }}
+            >
+              {boards.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Статус">
             <select
               className={inputClass}
-              value={status}
-              onChange={(e) => setStatus(e.target.value as TaskStatus)}
+              aria-label="Колонка задачи"
+              value={lane.id}
+              onChange={(e) => selectLane(e.target.value)}
             >
-              {TASK_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {TASK_STATUS_RU[value]}
+              {board.lanes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
                 </option>
               ))}
             </select>

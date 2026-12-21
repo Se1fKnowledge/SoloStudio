@@ -14,16 +14,15 @@ import { formatMinor, formatTotals } from '@shared/money';
 import { formatMinutes } from '@shared/timer-math';
 import { dayKey, humanDay } from '@shared/dates';
 import { Donut, Bars } from '@shared/ui/Charts';
-import { SearchField, StatusFilter } from '@shared/ui/Filters';
+import { boardLane, laneKey } from '@shared/boards';
+import { SearchField } from '@shared/ui/Filters';
 import { createScreenState } from '../../store/screenState';
 import { plainButton, smallButton, primaryButton } from '@shared/ui/Field';
 import {
   BILLING_MODE_RU,
-  TASK_STATUS_RU,
   type EarningSlice,
   type ProjectCard,
   type ProjectDetail,
-  type TaskStatus,
   type ProjectRateRow
 } from '@shared/ipc-api';
 import { assignedTags, TagBadge, TagDots } from '../tags/TagPicker';
@@ -36,9 +35,6 @@ import { useToday } from '@/clock';
 
 const projectDefaults = { query: '', completion: '', tagId: '' };
 const useProjectFilters = createScreenState(projectDefaults);
-const taskDefaults: { query: string; status: TaskStatus | '' } = { query: '', status: '' };
-const useProjectTaskFilters = createScreenState(taskDefaults);
-
 /**
  * Проекты: список со сводкой и карточка проекта.
  *
@@ -278,7 +274,6 @@ export function ProjectCardView({
 }): ReactElement {
   const { period } = control;
   const [tab, setTab] = useState<Inner>('overview');
-  const [taskFilter, setTaskFilter] = useProjectTaskFilters(id);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [slices, setSlices] = useState<EarningSlice[]>([]);
   const [problem, setProblem] = useState(false);
@@ -347,7 +342,7 @@ export function ProjectCardView({
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
-          {(tab === 'overview' || tab === 'tasks' || tab === 'dashboard') && (
+          {(tab === 'overview' || tab === 'dashboard') && (
             <PeriodToolbar control={control} compact allowAll />
           )}
           <label className="flex items-center gap-2 text-xs text-ink-2">
@@ -448,16 +443,7 @@ export function ProjectCardView({
         </div>
       )}
 
-      {tab === 'tasks' && (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <TaskTable
-            detail={detail}
-            onOpen={setTaskForm}
-            filters={{ value: taskFilter, change: setTaskFilter }}
-          />
-        </div>
-      )}
-
+      {tab === 'tasks' && <BoardPage lockedProjectId={id} lockedView="list" />}
       {tab === 'board' && <BoardPage lockedProjectId={id} />}
       {tab === 'plan' && <PlanPage lockedProjectId={id} />}
       {tab === 'money' && <FinancePage scope={{ clientId: null, projectId: id }} />}
@@ -537,15 +523,6 @@ export function ProjectCardView({
         <TaskForm
           projectId={detail.id}
           initial={taskForm}
-          defaultStatus={tab === 'tasks' && taskFilter.status ? taskFilter.status : 'todo'}
-          onSaved={(saved) => {
-            if (taskForm === null && tab === 'tasks') {
-              setTaskFilter({
-                query: '',
-                status: taskFilter.status === saved.status ? saved.status : ''
-              });
-            }
-          }}
           onClose={() => {
             setTaskForm(undefined);
             reload();
@@ -590,44 +567,16 @@ function RateHistory({
 
 function TaskTable({
   detail,
-  onOpen,
-  filters
+  onOpen
 }: {
   detail: ProjectDetail;
   onOpen: (task: ProjectDetail['tasks'][number] | null) => void;
-  filters?: { value: typeof taskDefaults; change: (filter: typeof taskDefaults) => void };
 }): ReactElement {
-  const { query, status } = filters?.value ?? taskDefaults;
-  const search = query.trim().toLocaleLowerCase();
-  const tasks = detail.tasks.filter(
-    (task) =>
-      (!status || status === task.status) &&
-      [task.title, task.description].some((value) => value.toLocaleLowerCase().includes(search))
-  );
+  const tasks = detail.tasks;
   return (
     <section className="rounded-app border border-line bg-surface">
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
         <h2 className="text-sm font-semibold">Задачи проекта · {tasks.length}</h2>
-        {filters && (
-          <>
-            <SearchField
-              label="Поиск задач"
-              value={query}
-              onChange={(query) => filters.change({ query, status })}
-            />
-            <div className="task-filters">
-              <StatusFilter
-                value={status}
-                onChange={(status) => filters.change({ query, status })}
-              />
-              {(search || status) && (
-                <button className="text-accent" onClick={() => filters.change(taskDefaults)}>
-                  Сбросить
-                </button>
-              )}
-            </div>
-          </>
-        )}
         <button className="task-primary ml-auto" onClick={() => onOpen(null)}>
           Новая задача
         </button>
@@ -644,9 +593,6 @@ function TaskTable({
         <p className="px-4 py-6 text-center text-sm text-ink-3">Задач пока нет.</p>
       )}
 
-      {!!detail.tasks.length && !tasks.length && (
-        <p className="px-4 py-6 text-center text-sm text-ink-3">По выбранным условиям задач нет.</p>
-      )}
       {tasks.map((task) => {
         const over =
           task.estimateMinutes !== null &&
@@ -680,7 +626,9 @@ function TaskTable({
                   </span>
                 )}
             </span>
-            <span className="text-xs text-ink-2">{TASK_STATUS_RU[task.status]}</span>
+            <span className="text-xs text-ink-2">
+              {boardLane(detail.boards, task.boardId, laneKey(task)).name}
+            </span>
             <span className="text-right font-mono text-sm text-ink-3">
               {task.estimateMinutes === null ? '—' : formatMinutes(task.estimateMinutes)}
             </span>

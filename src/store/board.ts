@@ -17,7 +17,7 @@ interface BoardStoreState {
   error: string | null;
 
   load: () => Promise<void>;
-  move: (id: string, status: TaskStatus, index: number) => Promise<void>;
+  move: (id: string, status: TaskStatus, index: number, laneId?: string) => Promise<void>;
   setBillable: (id: string, isBillable: boolean) => Promise<void>;
   setTags: (id: string, tagIds: string[]) => Promise<void>;
   dismissError: () => void;
@@ -63,9 +63,9 @@ function createBoard(projectId: string | null) {
 
       load: () => guard(reload),
 
-      move: (id, status, index) =>
+      move: (id, status, index, laneId) =>
         guard(async () => {
-          await api().board.move(id, status, index);
+          await api().board.move(id, status, index, laneId);
           await reload();
         }),
 

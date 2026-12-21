@@ -94,6 +94,10 @@ export const projects = sqliteTable(
     fixedFeeMinor: integer('fixed_fee_minor'),
     /** Согласованный бюджет — для полосы «Budget progress» на дашборде. */
     budgetMinor: integer('budget_minor'),
+    boards: text('boards', { mode: 'json' })
+      .$type<import('../../src/shared/ipc-api').ProjectBoard[]>()
+      .notNull()
+      .default([]),
     plannedMinutes: integer('planned_minutes'),
     pausedAt: integer('paused_at'),
     startsOn: text('starts_on'),
@@ -144,6 +148,8 @@ export const tasks = sqliteTable(
       .references(() => projects.id),
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
+    boardId: text('board_id').notNull().default('main'),
+    laneId: text('lane_id'),
     /** Колонка на канбан-доске (БТ1.12). */
     status: text('status', { enum: ['todo', 'doing', 'review', 'done'] })
       .notNull()

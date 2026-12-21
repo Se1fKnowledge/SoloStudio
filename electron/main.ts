@@ -1,3 +1,4 @@
+import { saveBoard } from './services/workflow';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -366,8 +367,11 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC.boardList, (_event, filter: BoardFilter) => board.listBoard(filter));
-  ipcMain.handle(IPC.boardMove, (_event, id: string, status: TaskStatus, index: number) =>
-    board.moveTask(id, status, index)
+  ipcMain.handle(IPC.boardSave, (_event, projectId, input) => saveBoard(projectId, input));
+  ipcMain.handle(
+    IPC.boardMove,
+    (_event, id: string, status: TaskStatus, index: number, laneId?: string) =>
+      board.moveTask(id, status, index, laneId)
   );
   ipcMain.handle(IPC.boardBillable, (_event, id: string, isBillable: boolean) =>
     board.setTaskBillable(id, isBillable)

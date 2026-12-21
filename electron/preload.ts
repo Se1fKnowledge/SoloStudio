@@ -185,8 +185,9 @@ const api: SoloStudioApi = {
   board: {
     list: (filter: BoardFilter) =>
       ipcRenderer.invoke(IPC.boardList, filter) as Promise<BoardCard[]>,
-    move: (id: string, status: TaskStatus, index: number) =>
-      ipcRenderer.invoke(IPC.boardMove, id, status, index) as Promise<void>,
+    save: (projectId, board) => ipcRenderer.invoke(IPC.boardSave, projectId, board),
+    move: (id: string, status: TaskStatus, index: number, laneId?: string) =>
+      ipcRenderer.invoke(IPC.boardMove, id, status, index, laneId) as Promise<void>,
     setBillable: (id: string, isBillable: boolean) =>
       ipcRenderer.invoke(IPC.boardBillable, id, isBillable) as Promise<TaskRow>,
     setTags: (id: string, tagIds: string[]) =>

@@ -39,6 +39,16 @@ export interface ArchiveItem {
 }
 export type BillingMode = 'hourly' | 'fixed' | 'mixed';
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done';
+export interface BoardLane {
+  id: string;
+  name: string;
+  status: TaskStatus;
+}
+export interface ProjectBoard {
+  id: string;
+  name: string;
+  lanes: BoardLane[];
+}
 export type TaskPriority = 'low' | 'normal' | 'high';
 
 export const BILLING_MODES: readonly BillingMode[] = ['hourly', 'fixed', 'mixed'];
@@ -80,6 +90,7 @@ export interface ClientRow {
 }
 
 export interface ProjectRow {
+  boards: ProjectBoard[];
   id: string;
   clientId: string;
   name: string;
@@ -101,6 +112,8 @@ export interface ProjectRow {
 }
 
 export interface TaskRow {
+  boardId: string;
+  laneId: string | null;
   id: string;
   projectId: string;
   title: string;
@@ -147,6 +160,8 @@ export interface ProjectInput {
 }
 
 export interface TaskInput {
+  boardId?: string;
+  laneId?: string | null;
   tagIds?: string[];
   projectId: string;
   title: string;
@@ -174,6 +189,7 @@ export interface TagRow extends TagInput {
 
 /** Проект для выбора: время можно учитывать и на проект целиком, без задачи. */
 export interface ProjectPickerRow {
+  boards: ProjectBoard[];
   billingMode: BillingMode;
   currency: string;
   fixedFeeMinor: number | null;
@@ -859,7 +875,8 @@ export interface SoloStudioApi {
   board: {
     list(filter: BoardFilter): Promise<BoardCard[]>;
     /** Перенести задачу в колонку `status` на место `index`. */
-    move(id: string, status: TaskStatus, index: number): Promise<void>;
+    save(projectId: string, board: ProjectBoard): Promise<ProjectBoard>;
+    move(id: string, status: TaskStatus, index: number, laneId?: string): Promise<void>;
     setBillable(id: string, isBillable: boolean): Promise<TaskRow>;
     setTags(id: string, tagIds: string[]): Promise<void>;
   };
@@ -969,6 +986,7 @@ export const IPC = {
   planMove: 'plan:move',
   planSet: 'plan:set',
   boardList: 'board:list',
+  boardSave: 'board:save',
   boardMove: 'board:move',
   boardBillable: 'board:billable',
   boardTags: 'board:tags',

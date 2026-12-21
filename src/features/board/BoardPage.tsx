@@ -5,6 +5,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement
 } from 'react';
+import { defaultBoard, laneKey, projectBoards } from '@shared/boards';
+import { BoardEditor } from './BoardEditor';
 import { api } from '@/api';
 import { formatMinutes } from '@shared/timer-math';
 import { formatMinor } from '@shared/money';
@@ -13,8 +15,7 @@ import { SearchField, StatusFilter } from '@shared/ui/Filters';
 import { createScreenState } from '../../store/screenState';
 import {
   TASK_PRIORITY_RU,
-  TASK_STATUSES,
-  TASK_STATUS_RU,
+  type ProjectBoard,
   type BoardCard,
   type BoardFilter,
   type ProjectPickerRow,
@@ -31,6 +32,7 @@ import { TaskForm } from '../catalog/forms';
 const DRAG_THRESHOLD = 4;
 type View = 'board' | 'list';
 const useView = createScreenState<View>('board');
+const useBoardId = createScreenState('main');
 interface TaskFilters extends BoardFilter {
   query: string;
   status: TaskStatus | '';
@@ -52,7 +54,10 @@ const useTaskFilters = createScreenState(defaults);
  * чтобы расставлять работу по своему усмотрению, и «сначала вот это» должно
  * пережить перезапуск.
  */
-export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}): ReactElement {
+export function BoardPage({
+  lockedProjectId,
+  lockedView = 'board'
+}: { lockedProjectId?: string; lockedView?: View } = {}): ReactElement {
   const {
     cards: all,
     busy,
@@ -67,19 +72,51 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
   const [problem, setProblem] = useState('');
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
-  const [adding, setAdding] = useState<TaskStatus | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [editor, setEditor] = useState<ProjectBoard | null>();
   const [globalView, setView] = useView();
-  const view = lockedProjectId ? 'board' : globalView;
-  const [selection, select] = useTaskFilters(lockedProjectId ?? view);
-  const filter =
-    selection.tagId && !tags.some((tag) => tag.id === selection.tagId)
-      ? { ...selection, tagId: null }
-      : selection;
+  const view = lockedProjectId ? lockedView : globalView;
+  const [selection, select] = useTaskFilters(lockedProjectId ? lockedProjectId + view : view);
+  const filter = {
+    ...selection,
+    tagId:
+      selection.tagId && tags.some((tag) => tag.id === selection.tagId) ? selection.tagId : null,
+    projectId:
+      selection.projectId && projects.some((p) => p.id === selection.projectId)
+        ? selection.projectId
+        : null
+  };
   const { query, status: statusFilter } = filter;
   const wipLimit = useTimer((state) => state.settings?.wipLimit ?? 0);
-  const columns = useRef(new Map<TaskStatus, HTMLElement>());
+  const columns = useRef(new Map<string, HTMLElement>());
+  const selectedProject = projects.find((row) => row.id === (lockedProjectId ?? filter.projectId));
+  const [boardId, selectBoard] = useBoardId(selectedProject?.id ?? 'all');
+  const boards = projectBoards(selectedProject?.boards);
+  const board = selectedProject
+    ? (boards.find((b) => b.id === boardId) ?? boards[0]!)
+    : defaultBoard();
+  const keyOf = (card: BoardCard) => (selectedProject ? laneKey(card) : card.status);
+  const addingLane = board.lanes.find((l) => l.id === adding);
+  function openBoard(project: string, next: ProjectBoard) {
+    setEditor(undefined);
+    selectBoard(next.id, project);
+    setProjects((rows) =>
+      rows.map((p) =>
+        p.id === project
+          ? { ...p, boards: [...projectBoards(p.boards).filter((b) => b.id !== next.id), next] }
+          : p
+      )
+    );
+    if (!lockedProjectId) select({ ...defaults, projectId: project });
+    else select(defaults);
+    loadOptions();
+    void load();
+  }
+
   const search = query.trim().toLocaleLowerCase();
-  const scope = filter.projectId ? all.filter((card) => card.projectId === filter.projectId) : all;
+  const scope = selectedProject
+    ? all.filter((card) => card.projectId === selectedProject.id && card.boardId === board.id)
+    : all;
   const cards = scope.filter(
     (card) =>
       (!statusFilter || card.status === statusFilter) &&
@@ -121,7 +158,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
     select(defaults);
   }
   /** Куда опустить карточку: колонка под указателем и место в ней. */
-  function dropTarget(clientX: number, clientY: number, fallback: TaskStatus): Drop {
+  function dropTarget(clientX: number, clientY: number, fallback: string): Drop {
     let status = fallback;
     for (const [key, column] of columns.current) {
       const rect = column.getBoundingClientRect();
@@ -153,7 +190,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
       moved,
       x: event.clientX,
       y: event.clientY,
-      drop: dropTarget(event.clientX, event.clientY, drag.card.status)
+      drop: dropTarget(event.clientX, event.clientY, keyOf(drag.card))
     });
   }
 
@@ -168,9 +205,12 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
       return;
     }
 
-    const { status, index } = finished.drop;
-    const sameColumn = status === finished.card.status;
-    const wasAt = byStatus(cards, status).findIndex((card) => card.id === finished.card.id);
+    const { status: key, index } = finished.drop;
+    const status = board.lanes.find((l) => l.id === key)!.status;
+    const sameColumn = key === keyOf(finished.card);
+    const wasAt = cards
+      .filter((c) => keyOf(c) === key)
+      .findIndex((card) => card.id === finished.card.id);
     // Место, посчитанное по серединам карточек, учитывает и саму
     // перетаскиваемую карточку: при переносе вниз внутри своей колонки его
     // нужно сдвинуть на единицу назад.
@@ -179,15 +219,26 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
     if (sameColumn && target === wasAt) return;
     // Порядок в БД задаётся внутри проекта. Скрытые карточки и соседние
     // проекты не должны искажать индекс при перетаскивании.
+    const destination = selectedProject
+      ? key
+      : finished.card.status === status
+        ? laneKey(finished.card)
+        : status;
     const siblings = all.filter(
       (card) =>
-        card.status === status &&
+        card.boardId === finished.card.boardId &&
+        laneKey(card) === destination &&
         card.projectId === finished.card.projectId &&
         card.id !== finished.card.id
     );
-    const visible = byStatus(cards, status).filter((card) => card.id !== finished.card.id);
-    const next = visible.slice(target).find((card) => card.projectId === finished.card.projectId);
-    void move(finished.card.id, status, next ? siblings.indexOf(next) : siblings.length);
+    const visible = cards.filter((card) => keyOf(card) === key && card.id !== finished.card.id);
+    const next = visible.slice(target).find((card) => siblings.includes(card));
+    void move(
+      finished.card.id,
+      status,
+      next ? siblings.indexOf(next) : siblings.length,
+      selectedProject ? key : undefined
+    );
   }
 
   return (
@@ -235,6 +286,37 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
               </option>
             ))}
           </select>
+        )}
+        {selectedProject && (
+          <>
+            <select
+              aria-label="Доска проекта"
+              value={board.id}
+              onChange={(event) => {
+                selectBoard(event.target.value);
+                select({ ...defaults, projectId: filter.projectId });
+              }}
+            >
+              {boards.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            <button
+              title="Настроить доску"
+              aria-label="Настроить доску"
+              onClick={() => setEditor(board)}
+              className={smallButton}
+            >
+              <Icon name="edit" size={16} />
+            </button>
+          </>
+        )}
+        {!!projects.length && (
+          <button aria-label="Новая доска" className="text-accent" onClick={() => setEditor(null)}>
+            + Доска
+          </button>
         )}
         <select
           aria-label="Фильтр по тегу"
@@ -306,92 +388,97 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
         </p>
       )}
       <div className={view === 'list' ? 'task-list' : 'task-board'}>
-        {TASK_STATUSES.filter((st) => !statusFilter || st === statusFilter).map((status) => {
-          const column = byStatus(cards, status);
-          const dropHere =
-            drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
-          const label = TASK_STATUS_RU[status];
-          return (
-            <section
-              key={status}
-              data-status={status}
-              aria-label={label}
-              ref={(el) => {
-                if (el) columns.current.set(status, el);
-                else columns.current.delete(status);
-              }}
-              className={dropHere ? 'task-lane drop-here' : 'task-lane'}
-            >
-              <header>
-                <span className="status-dot" />
-                <h2>{label}</h2>
-                <span className="lane-count">{column.length}</span>
-                <button
-                  aria-label={'Добавить задачу в «' + label + '»'}
-                  title="Новая задача"
-                  onClick={() => setAdding(status)}
-                >
-                  <Icon name="plus" />
-                </button>
-              </header>
-              <div className="lane-content">
-                {column.map((card, index) =>
-                  view === 'list' ? (
-                    <button className="task-row" key={card.id} onClick={() => setEditing(card)}>
-                      <span className="truncate font-medium">
-                        <TagDots tags={card.tags} /> {card.title}
-                      </span>
-                      <span className="truncate">
-                        {card.clientName} · {card.projectName}
-                      </span>
-                      <span>{TASK_PRIORITY_RU[card.priority]}</span>
-                      <span>
-                        {card.fixedPriceMinor !== null && card.isBillable
-                          ? formatMinor(card.fixedPriceMinor, card.currency)
-                          : card.isBillable
-                            ? 'Оплачивается'
-                            : 'Без оплаты'}
-                      </span>
-                      <span className="text-right">
-                        {formatMinutes(card.loggedMinutes)}
-                        {card.estimateMinutes !== null &&
-                          ' / ' + formatMinutes(card.estimateMinutes)}
-                      </span>
-                    </button>
-                  ) : (
-                    <div key={card.id}>
-                      {dropHere && drag?.drop.index === index && <DropLine />}
-                      <Card
-                        card={card}
-                        dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
-                        onGrab={(event) => {
-                          if (event.button !== 0) return;
-                          event.currentTarget.setPointerCapture(event.pointerId);
-                          setDrag({
-                            card,
-                            originX: event.clientX,
-                            originY: event.clientY,
-                            x: event.clientX,
-                            y: event.clientY,
-                            moved: 0,
-                            drop: { status, index }
-                          });
-                        }}
-                        onToggleBillable={() => void setBillable(card.id, card.isBillable !== 1)}
-                        onOpen={() => setEditing(card)}
-                      />
-                    </div>
-                  )
-                )}
-                {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
-                <button className="add-task" onClick={() => setAdding(status)}>
-                  <Icon name="plus" />
-                  Новая задача
-                </button>
-              </div>
-            </section>
-          );
-        })}
+        {board.lanes
+          .filter((l) => !statusFilter || l.status === statusFilter)
+          .map(({ id: status, name: label, status: role }) => {
+            const column = cards.filter((card) => keyOf(card) === status);
+            const dropHere =
+              drag !== null && drag.moved >= DRAG_THRESHOLD && drag.drop.status === status;
+
+            return (
+              <section
+                key={status}
+                data-status={role}
+                data-lane={status}
+                aria-label={label}
+                ref={(el) => {
+                  if (el) columns.current.set(status, el);
+                  else columns.current.delete(status);
+                }}
+                className={dropHere ? 'task-lane drop-here' : 'task-lane'}
+              >
+                <header>
+                  <span className="status-dot" />
+                  <h2>{label}</h2>
+                  <span className="lane-count">{column.length}</span>
+                  <button
+                    aria-label={'Добавить задачу в «' + label + '»'}
+                    title="Новая задача"
+                    onClick={() => setAdding(status)}
+                  >
+                    <Icon name="plus" />
+                  </button>
+                </header>
+                <div className="lane-content">
+                  {column.map((card, index) =>
+                    view === 'list' ? (
+                      <button className="task-row" key={card.id} onClick={() => setEditing(card)}>
+                        <span className="truncate font-medium">
+                          <TagDots tags={card.tags} /> {card.title}
+                        </span>
+                        <span className="truncate">
+                          {card.clientName} · {card.projectName}
+                        </span>
+                        <span>{TASK_PRIORITY_RU[card.priority]}</span>
+                        <span>
+                          {card.includedInFee && card.isBillable
+                            ? 'В цене проекта'
+                            : card.fixedPriceMinor !== null && card.isBillable
+                              ? formatMinor(card.fixedPriceMinor, card.currency)
+                              : card.isBillable
+                                ? 'Оплачивается'
+                                : 'Без оплаты'}
+                        </span>
+                        <span className="text-right">
+                          {formatMinutes(card.loggedMinutes)}
+                          {card.estimateMinutes !== null &&
+                            ' / ' + formatMinutes(card.estimateMinutes)}
+                        </span>
+                      </button>
+                    ) : (
+                      <div key={card.id}>
+                        {dropHere && drag?.drop.index === index && <DropLine />}
+                        <Card
+                          card={card}
+                          dragging={drag?.card.id === card.id && drag.moved >= DRAG_THRESHOLD}
+                          onGrab={(event) => {
+                            if (event.button !== 0) return;
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                            setDrag({
+                              card,
+                              originX: event.clientX,
+                              originY: event.clientY,
+                              x: event.clientX,
+                              y: event.clientY,
+                              moved: 0,
+                              drop: { status, index }
+                            });
+                          }}
+                          onToggleBillable={() => void setBillable(card.id, card.isBillable !== 1)}
+                          onOpen={() => setEditing(card)}
+                        />
+                      </div>
+                    )
+                  )}
+                  {dropHere && drag !== null && drag.drop.index >= column.length && <DropLine />}
+                  <button className="add-task" onClick={() => setAdding(status)}>
+                    <Icon name="plus" />
+                    Новая задача
+                  </button>
+                </div>
+              </section>
+            );
+          })}
       </div>
       {drag !== null && drag.moved >= DRAG_THRESHOLD && (
         <div
@@ -401,14 +488,27 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
           {drag.card.title}
         </div>
       )}
+      {editor !== undefined && (
+        <BoardEditor
+          projects={projects}
+          projectId={selectedProject?.id ?? null}
+          initial={editor}
+          locked={!!lockedProjectId}
+          onClose={() => setEditor(undefined)}
+          onSaved={openBoard}
+        />
+      )}
       {(adding || editing) && (
         <TaskForm
           initial={editing}
           allowProjectChoice={!lockedProjectId}
           projectId={editing?.projectId ?? lockedProjectId ?? filter.projectId}
-          defaultStatus={adding ?? 'todo'}
+          defaultStatus={addingLane?.status ?? 'todo'}
+          defaultBoardId={board.id}
+          defaultLaneId={addingLane?.id}
           defaultTag={filter.tagId}
           onSaved={(saved) => {
+            if (selectedProject) selectBoard(saved.boardId, saved.projectId);
             if (adding) {
               select({
                 projectId: filter.projectId ? saved.projectId : null,
@@ -432,7 +532,7 @@ export function BoardPage({ lockedProjectId }: { lockedProjectId?: string } = {}
 }
 
 interface Drop {
-  status: TaskStatus;
+  status: string;
   index: number;
 }
 
@@ -444,10 +544,6 @@ interface Drag {
   y: number;
   moved: number;
   drop: Drop;
-}
-
-function byStatus(cards: BoardCard[], status: TaskStatus): BoardCard[] {
-  return cards.filter((card) => card.status === status);
 }
 
 function totalLogged(cards: BoardCard[]): number {
@@ -496,7 +592,7 @@ function Card({
         </div>
       )}
       <footer>
-        {card.fixedPriceMinor !== null && (
+        {card.fixedPriceMinor !== null && card.isBillable === 1 && (
           <span className="font-medium tabular-nums text-ink" title="Фиксированная цена за задачу">
             {formatMinor(card.fixedPriceMinor, card.currency)}
           </span>
@@ -522,7 +618,13 @@ function Card({
           aria-pressed={card.isBillable === 1}
           title="Изменить оплачиваемость"
         >
-          {card.isBillable ? 'Оплачивается' : 'Без оплаты'}
+          {!card.isBillable
+            ? 'Без оплаты'
+            : card.includedInFee
+              ? 'В цене проекта'
+              : card.fixedPriceMinor !== null
+                ? 'За задачу'
+                : 'За время'}
         </button>
       </footer>
     </div>

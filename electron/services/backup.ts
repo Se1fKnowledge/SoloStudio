@@ -1,4 +1,7 @@
 import { app } from 'electron';
+import { validateBoard } from './workflow';
+import { boardLane } from '../../src/shared/boards';
+import type { ProjectBoard } from '../../src/shared/ipc-api';
 import { demoMode } from '../demo/launch';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -211,6 +214,7 @@ export function readBackup(path: string): { backup: BackupFile; summary: BackupS
 
   const checked = backup as BackupFile;
   validateTimerRuns(checked);
+  validateBoards(checked);
   // При импорте старой копии миграции уже применены к базе-приёмнику.
   // Воссоздаём тот же начальный порядок, что и при обновлении SQLite.
   const rows = checked.tables.tasks;
@@ -285,6 +289,7 @@ export function importBackup(backup: BackupFile): { snapshot: string } {
   const sqlite = client();
   checkBackupMode(backup);
   validateTimerRuns(backup);
+  validateBoards(backup);
   const snapshot = demoMode ? '' : snapshotDatabase();
   const tables = userTables();
 
@@ -319,4 +324,27 @@ export function importBackup(backup: BackupFile): { snapshot: string } {
   }
 
   return { snapshot };
+}
+
+function validateBoards(backup: BackupFile) {
+  const groups = new Map<unknown, ProjectBoard[]>();
+  try {
+    for (const row of backup.tables.projects ?? []) {
+      const boards: ProjectBoard[] = JSON.parse(String(row.boards ?? '[]'));
+      if (!Array.isArray(boards) || new Set(boards.map((b) => b.id)).size !== boards.length)
+        throw new Error();
+      boards.forEach(validateBoard);
+      groups.set(row.id, boards);
+    }
+    for (const row of backup.tables.tasks ?? []) {
+      const lane = boardLane(
+        groups.get(row.project_id) ?? [],
+        String(row.board_id ?? 'main'),
+        String(row.lane_id ?? row.status)
+      );
+      if (row.status !== lane.status) throw new Error();
+    }
+  } catch {
+    throw new Error('В копии повреждены доски или колонки задач.');
+  }
 }

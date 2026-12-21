@@ -85,6 +85,13 @@
       "when": 1797846780001,
       "tag": "0011_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797846780002,
+      "tag": "0012_project_boards",
+      "breakpoints": true
     }
   ]
 }
